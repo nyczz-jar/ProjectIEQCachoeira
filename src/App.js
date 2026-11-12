@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import {
   createCourse,
   createEvent,
   createJob,
   createMember,
+  createScale,
+  createSocialCase,
   getCourses,
   getEvents,
   getFinanceSummary,
@@ -13,6 +15,7 @@ import {
   getRecentActivities,
   getScales,
   getSocialCases,
+  updateMember,
   updateSocialCase,
 } from './services/api';
 
@@ -36,9 +39,9 @@ const demoMembers = [
 ];
 
 const demoEvents = [
-  { id: 1, day: '12', month: 'OUT', title: 'Culto de Celebração', time: 'Domingo, 18h', location: 'Templo Principal', color: 'green' },
-  { id: 2, day: '18', month: 'OUT', title: 'Encontro de Famílias', time: 'Sábado, 19h', location: 'Salão de Eventos', color: 'blue' },
-  { id: 3, day: '25', month: 'OUT', title: 'Ação Social na Comunidade', time: 'Sábado, 9h', location: 'Praça da Cachoeira', color: 'orange' },
+  { id: 1, day: '12', month: 'OUT', date: '2026-10-12T18:00:00', title: 'Culto de Celebração', time: 'Domingo, 18h', location: 'Templo Principal', color: 'green' },
+  { id: 2, day: '18', month: 'OUT', date: '2026-10-18T19:00:00', title: 'Encontro de Famílias', time: 'Sábado, 19h', location: 'Salão de Eventos', color: 'blue' },
+  { id: 3, day: '25', month: 'OUT', date: '2026-10-25T09:00:00', title: 'Ação Social na Comunidade', time: 'Sábado, 9h', location: 'Praça da Cachoeira', color: 'orange' },
 ];
 
 const demoActivities = [
@@ -74,8 +77,10 @@ const routeTitles = {
   '/eventos': 'Eventos',
   '/escalas': 'Escalas de Voluntários',
   '/triagem': 'Triagem Social',
+  '/triagem-social': 'Triagem Social',
   '/empregabilidade': 'Empregabilidade e Cursos',
   '/financeiro': 'Financeiro',
+  '/login': 'Entrar',
 };
 
 function Icon({ name, size = 18, strokeWidth = 1.8 }) {
@@ -160,18 +165,38 @@ function EmptyState({ title = 'Nada por aqui ainda', description = 'Quando houve
   return <div className="empty-state"><span className="empty-icon"><Icon name="file" size={21} /></span><strong>{title}</strong><p>{description}</p></div>;
 }
 
-function ConnectionNotice({ error, onDismiss }) {
+function useClickOutside(ref, onOutside) {
+  useEffect(() => {
+    function handlePointer(event) {
+      if (ref.current && !ref.current.contains(event.target)) onOutside();
+    }
+    function handleKey(event) {
+      if (event.key === 'Escape') onOutside();
+    }
+    document.addEventListener('mousedown', handlePointer);
+    document.addEventListener('touchstart', handlePointer);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointer);
+      document.removeEventListener('touchstart', handlePointer);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [ref, onOutside]);
+}
+
+function ConnectionNotice({ error, onDismiss, onRetry }) {
   if (!error) return null;
   return (
     <div className="connection-notice" role="status">
       <span className="connection-icon"><Icon name="alert" size={17} /></span>
       <div><strong>Não foi possível conectar à API.</strong><span> Exibindo dados de demonstração. {error}</span></div>
+      <button className="button button-secondary reconnect-button" type="button" onClick={onRetry || (() => window.location.reload())}>Tentar reconectar</button>
       <button className="icon-button notice-dismiss" type="button" aria-label="Dispensar aviso" onClick={onDismiss}><Icon name="close" size={16} /></button>
     </div>
   );
 }
 
-function Sidebar({ activePath, onNavigate }) {
+function Sidebar({ activePath, onNavigate, onOpenProfile }) {
   return (
     <aside className="sidebar">
       <a className="brand" href="/" onClick={(event) => onNavigate(event, '/')}>
@@ -189,7 +214,7 @@ function Sidebar({ activePath, onNavigate }) {
       </nav>
       <div className="sidebar-bottom">
         <div className="sidebar-help"><span className="help-mark"><Icon name="heart" size={17} /></span><strong>Uma comunidade<br />que cuida.</strong><span>Juntos, fazemos a diferença.</span></div>
-        <button className="profile-button" type="button" aria-label="Perfil de Pr. Carlos">
+        <button className="profile-button" type="button" aria-label="Abrir perfil de Pr. Carlos" onClick={onOpenProfile}>
           <img className="profile-avatar" src="/pastor-carlos.svg" alt="Foto de perfil de Pr. Carlos" />
           <span className="profile-copy"><strong>Pr. Carlos</strong><small>Admin Geral</small></span>
           <Icon name="more" size={18} />
@@ -199,16 +224,39 @@ function Sidebar({ activePath, onNavigate }) {
   );
 }
 
-function Topbar({ title, onCreate }) {
+function Topbar({ title, onNavigate, setModal, onLogout }) {
   const date = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' }).format(new Date());
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState([
+    { id: 1, title: 'Triagens sociais pendentes', detail: '12 casos aguardam acompanhamento.', href: '/triagem', read: false },
+    { id: 2, title: 'Cursos aguardando moderação', detail: 'Há novas oportunidades para revisar.', href: '/empregabilidade', read: false },
+    { id: 3, title: 'Próximas escalas', detail: 'Confira as equipes desta semana.', href: '/escalas', read: true },
+  ]);
+  const profileRef = useRef(null);
+  const notificationsRef = useRef(null);
+  useClickOutside(profileRef, () => setProfileOpen(false));
+  useClickOutside(notificationsRef, () => setNotificationsOpen(false));
+  const unreadCount = notifications.filter((notification) => !notification.read).length;
+  function visitNotification(notification) {
+    setNotifications((current) => current.map((item) => item.id === notification.id ? { ...item, read: true } : item));
+    setNotificationsOpen(false);
+    onNavigate(null, notification.href);
+  }
   return (
     <header className="topbar">
       <div className="topbar-title"><span className="topbar-kicker">IEQ CACHOEIRA</span><span>{title}</span></div>
       <div className="topbar-actions">
         <span className="topbar-date"><span className="date-dot" />{date}</span>
-        <button className="icon-button notification-button" type="button" aria-label="Notificações"><Icon name="bell" size={19} /><span /></button>
+        <div className="popover-anchor" ref={notificationsRef}>
+          <button className="icon-button notification-button" type="button" aria-label={`Notificações${unreadCount ? `, ${unreadCount} não lidas` : ''}`} aria-expanded={notificationsOpen} onClick={() => { setNotificationsOpen((open) => !open); setProfileOpen(false); }}><Icon name="bell" size={19} />{unreadCount > 0 && <span className="notification-badge">{unreadCount}</span>}</button>
+          {notificationsOpen && <section className="popover notification-popover" aria-label="Notificações recentes"><div className="popover-heading"><strong>Notificações</strong><button type="button" onClick={() => setNotifications((current) => current.map((item) => ({ ...item, read: true })))}>Marcar todas como lidas</button></div>{notifications.map((notification) => <button key={notification.id} type="button" className={`notification-item${notification.read ? '' : ' unread'}`} onClick={() => visitNotification(notification)}><span className="notification-dot" /><span><strong>{notification.title}</strong><small>{notification.detail}</small></span><Icon name="chevronRight" size={15} /></button>)}</section>}
+        </div>
         <span className="topbar-divider" />
-        <button className="quick-profile" type="button"><Avatar name="Pr. Carlos" color="green" small /><span><strong>Pr. Carlos</strong><small>Administrador</small></span><Icon name="chevronDown" size={15} /></button>
+        <div className="popover-anchor" ref={profileRef}>
+          <button className="quick-profile" type="button" aria-expanded={profileOpen} onClick={() => { setProfileOpen((open) => !open); setNotificationsOpen(false); }}><Avatar name="Pr. Carlos" color="green" small /><span><strong>Pr. Carlos</strong><small>Administrador</small></span><Icon name="chevronDown" size={15} /></button>
+          {profileOpen && <div className="popover profile-popover" role="menu"><div className="profile-menu-heading"><Avatar name="Pr. Carlos" color="green" /><span><strong>Pr. Carlos</strong><small>Administrador</small></span></div><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'profile', title: 'Meu perfil' }); }}>Meu perfil</button><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'settings', title: 'Configurações' }); }}>Configurações</button><button role="menuitem" type="button" onClick={onLogout}>Encerrar sessão</button></div>}
+        </div>
       </div>
     </header>
   );
@@ -281,14 +329,14 @@ function DashboardPage({ setModal }) {
               const date = event.date ? new Date(event.date) : null;
               const day = event.day || (date && !Number.isNaN(date.valueOf()) ? String(date.getDate()).padStart(2, '0') : ['12', '18', '25'][index]);
               const month = event.month || (date && !Number.isNaN(date.valueOf()) ? new Intl.DateTimeFormat('pt-BR', { month: 'short' }).format(date).replace('.', '').toUpperCase() : 'OUT');
-              return <article className="event-row" key={event.id || event.title || index}><div className={`event-date event-${event.color || ['green', 'blue', 'orange'][index % 3]}`}><strong>{day}</strong><span>{month}</span></div><div className="event-info"><strong>{event.title || event.name || 'Evento da comunidade'}</strong><span><Icon name="clock" size={13} />{event.time || event.startTime || ['Domingo, 18h', 'Sábado, 19h', 'Sábado, 9h'][index]}</span></div><div className="event-location"><Icon name="pin" size={14} />{event.location || event.venue || ['Templo Principal', 'Salão de Eventos', 'Praça da Cachoeira'][index]}</div><button className="icon-button event-more" type="button" aria-label={`Mais opções para ${event.title || event.name || 'evento'}`}><Icon name="more" size={17} /></button></article>;
+              return <article className="event-row" key={event.id || event.title || index}><div className={`event-date event-${event.color || ['green', 'blue', 'orange'][index % 3]}`}><strong>{day}</strong><span>{month}</span></div><div className="event-info"><strong>{event.title || event.name || 'Evento da comunidade'}</strong><span><Icon name="clock" size={13} />{event.time || event.startTime || ['Domingo, 18h', 'Sábado, 19h', 'Sábado, 9h'][index]}</span></div><div className="event-location"><Icon name="pin" size={14} />{event.location || event.venue || ['Templo Principal', 'Salão de Eventos', 'Praça da Cachoeira'][index]}</div><button className="icon-button event-more" type="button" aria-label={`Detalhes de ${event.title || event.name || 'evento'}`} onClick={() => setModal({ type: 'eventDetails', title: 'Detalhes do evento', item: event })}><Icon name="more" size={17} /></button></article>;
             }) : <EmptyState title="Nenhum evento próximo" description="Cadastre um evento para preencher sua agenda." />}
           </div>
           <button className="add-event-link" type="button" onClick={() => setModal({ type: 'event', title: 'Novo evento', onSave: saveEvent })}><Icon name="plus" size={15} /> Adicionar evento</button>
         </section>
 
         <section className="panel activity-panel">
-          <div className="panel-heading"><div><span className="eyebrow">ACONTECE NA IEQ</span><h2>Atividades recentes</h2></div><button className="icon-button" type="button" aria-label="Mais atividades"><Icon name="more" size={18} /></button></div>
+          <div className="panel-heading"><div><span className="eyebrow">ACONTECE NA IEQ</span><h2>Atividades recentes</h2></div><button className="icon-button" type="button" aria-label="Mais atividades" onClick={() => setModal({ type: 'activityList', title: 'Atividades recentes', activities })}><Icon name="more" size={18} /></button></div>
           {loading && <LoadingState label="Carregando atividades..." />}
           {activities.length ? <div className="activity-list">{activities.slice(0, 4).map((activity, index) => <article className="activity-row" key={activity.id || index}><span className={`activity-icon activity-${activity.color || ['mint', 'rose', 'lilac', 'amber'][index % 4]}`}><Icon name={activity.icon || ['userPlus', 'heart', 'briefcase', 'calendar'][index % 4]} size={16} /></span><div className="activity-info"><strong>{activity.title || activity.description || 'Atualização da comunidade'}</strong><span>{activity.detail || activity.name || activity.subtitle || ''}</span></div><time>{activity.time || activity.createdAt || ['há 24 min', 'há 1 hora', 'há 3 horas', 'ontem'][index]}</time></article>)}</div> : <EmptyState title="Nenhuma atividade recente" />}
           <a className="activity-footer" href="/membros">Ver todas as atividades <Icon name="arrowRight" size={14} /></a>
@@ -323,11 +371,31 @@ function MembersPage({ setModal }) {
   const pageSize = 6;
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const visibleMembers = filtered.slice((page - 1) * pageSize, page * pageSize);
-  const tabs = [['Todos', '248'], ['Ativos', '230'], ['Inativos', '18'], ['Voluntários', '34']];
+  const tabs = [
+    ['Todos', String(members.length)],
+    ['Ativos', String(members.filter((member) => (member.status || 'Ativo').toLowerCase() === 'ativo').length)],
+    ['Inativos', String(members.filter((member) => (member.status || '').toLowerCase() === 'inativo').length)],
+    ['Voluntários', String(members.filter((member) => (member.role || member.access || '').toLowerCase().includes('volunt')).length)],
+  ];
 
-  async function saveMember(values) {
+  async function saveMember(values, member) {
+    if (member) {
+      const updated = await updateMember(member.id, values);
+      setMembers((current) => current.map((item) => item.id === member.id ? { ...item, ...values, ...(updated || {}) } : item));
+      return;
+    }
     const created = await createMember(values);
-    setMembers((current) => [{ ...values, ...(created || {}), id: created?.id || Date.now(), status: 'Ativo', role: 'Membro' }, ...current]);
+    setMembers((current) => [{ ...values, ...(created || {}), id: created?.id || Date.now() }, ...current]);
+  }
+
+  async function deactivateMember(member) {
+    if (!window.confirm(`Deseja inativar ${member.name || member.fullName}?`)) return;
+    try {
+      const updated = await updateMember(member.id, { ...member, status: 'Inativo' });
+      setMembers((current) => current.map((item) => item.id === member.id ? { ...item, status: 'Inativo', ...(updated || {}) } : item));
+    } catch (cause) {
+      setError(cause.message);
+    }
   }
 
   return (
@@ -342,7 +410,7 @@ function MembersPage({ setModal }) {
             const name = member.name || member.fullName || 'Membro da IEQ';
             const status = member.status || 'Ativo';
             const role = member.role || member.access || 'Membro';
-            return <tr key={member.id || member.email || index}><td><span className="member-name-cell"><span className="checkbox" aria-hidden="true" /><Avatar name={name} color={member.color || ['rose', 'blue', 'lilac', 'amber', 'mint'][index % 5]} /><strong>{name}</strong></span></td><td className="muted-cell">{member.email || '—'}</td><td className="muted-cell">{member.phone || member.telephone || '—'}</td><td><StatusBadge tone={status.toLowerCase() === 'inativo' ? 'gray' : 'green'}>{status}</StatusBadge></td><td><span className={`role-badge role-${role.toLowerCase().includes('admin') ? 'admin' : role.toLowerCase().includes('volunt') ? 'volunteer' : 'member'}`}><span />{role}</span></td><td><div className="row-actions"><button className="icon-button" type="button" aria-label={`Editar ${name}`}><Icon name="edit" size={16} /></button><button className="icon-button" type="button" aria-label={`Mais opções para ${name}`}><Icon name="more" size={17} /></button></div></td></tr>;
+            return <tr key={member.id || member.email || index}><td><span className="member-name-cell"><span className="checkbox" aria-hidden="true" /><Avatar name={name} color={member.color || ['rose', 'blue', 'lilac', 'amber', 'mint'][index % 5]} /><strong>{name}</strong></span></td><td className="muted-cell">{member.email || '—'}</td><td className="muted-cell">{member.phone || member.telephone || '—'}</td><td><StatusBadge tone={status.toLowerCase() === 'inativo' ? 'gray' : 'green'}>{status}</StatusBadge></td><td><span className={`role-badge role-${role.toLowerCase().includes('admin') ? 'admin' : role.toLowerCase().includes('volunt') ? 'volunteer' : 'member'}`}><span />{role}</span></td><td><div className="row-actions"><button className="icon-button" type="button" aria-label={`Editar ${name}`} onClick={() => setModal({ type: 'member', title: 'Editar membro', initialValues: member, onSave: (values) => saveMember(values, member) })}><Icon name="edit" size={16} /></button><button className="icon-button" type="button" aria-label={`Inativar ${name}`} title="Inativar membro" disabled={status.toLowerCase() === 'inativo'} onClick={() => deactivateMember(member)}><Icon name="more" size={17} /></button></div></td></tr>;
           })}
         </tbody></table></div>
         {!loading && visibleMembers.length === 0 && <EmptyState title="Nenhum membro encontrado" description="Tente alterar sua busca ou os filtros selecionados." />}
@@ -353,8 +421,10 @@ function MembersPage({ setModal }) {
   );
 }
 
-function TriagePage() {
+function TriagePage({ setModal }) {
   const [cases, setCases] = useState(demoSocialCases);
+  const [members, setMembers] = useState(demoMembers);
+  const [membersLoaded, setMembersLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState(1);
   const [status, setStatus] = useState('Pendente');
   const [notes, setNotes] = useState('');
@@ -362,22 +432,35 @@ function TriagePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('Todos');
+  const [filterOpen, setFilterOpen] = useState(false);
   const selectedCase = cases.find((socialCase) => String(socialCase.id) === String(selectedId)) || cases[0];
+  const visibleCases = cases.filter((socialCase) => `${socialCase.name || socialCase.fullName || ''}`.toLowerCase().includes(search.toLowerCase())
+    && (statusFilter === 'Todos' || (socialCase.status || 'Pendente').toLowerCase() === statusFilter.toLowerCase()));
   useEffect(() => {
     let active = true;
-    getSocialCases().then((data) => {
-      if (active) {
-        const remoteCases = normaliseList(data);
+    Promise.allSettled([getSocialCases(), getMembers()]).then(([caseResult, memberResult]) => {
+      if (!active) return;
+      const failures = [];
+      if (caseResult.status === 'fulfilled') {
+        const remoteCases = normaliseList(caseResult.value);
         setCases(remoteCases);
         setSelectedId(remoteCases[0]?.id ?? null);
         setStatus(remoteCases[0]?.status || 'Pendente');
         setNotes(remoteCases[0]?.notes || '');
+      } else failures.push(caseResult.reason.message);
+      if (memberResult.status === 'fulfilled') {
+        setMembers(normaliseList(memberResult.value));
+        setMembersLoaded(true);
       }
-    }).catch((cause) => { if (active) setError(cause.message); })
-      .finally(() => { if (active) setLoading(false); });
+      else failures.push(memberResult.reason.message);
+      if (failures.length) setError(failures.join(' '));
+    }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
   async function updateCase(extra = {}) {
+    if (!selectedCase) return;
     setMessage('');
     try {
       await updateSocialCase(selectedCase.id, { status, notes, ...extra });
@@ -392,22 +475,22 @@ function TriagePage() {
   return (
     <>
       <ConnectionNotice error={error} onDismiss={() => setError('')} />
-      <SectionHeading eyebrow="CUIDADO E ACOLHIMENTO" title="Triagem Social" description="Acompanhe cada pedido de ajuda com respeito, cuidado e confidencialidade." />
+      <SectionHeading eyebrow="CUIDADO E ACOLHIMENTO" title="Triagem Social" description="Acompanhe cada pedido de ajuda com respeito, cuidado e confidencialidade." action={<button className="button button-primary" type="button" onClick={() => setModal({ type: 'socialCase', title: 'Nova triagem', members: membersLoaded ? members : [], onSave: async (values) => { if (!membersLoaded) throw new Error('Reconecte à API para selecionar um membro cadastrado.'); const member = members.find((item) => String(item.id) === String(values.memberId)); if (!member) throw new Error('Selecione um membro cadastrado.'); const payload = { memberId: member.id, name: member.name || member.fullName, demand: values.demand, confidential: true, status: 'Pendente' }; const created = await createSocialCase(payload); const savedCase = { ...payload, ...(created || {}), id: created?.id || Date.now() }; setCases((current) => [savedCase, ...current]); setSelectedId(savedCase.id); setStatus('Pendente'); setNotes(''); } })}><Icon name="plus" size={17} /> Nova triagem</button>} />
       <div className="lgpd-banner" role="note"><span className="lgpd-icon"><Icon name="alert" size={19} /></span><div><strong>Atenção: Confidencialidade e LGPD</strong><p>Todas as informações de triagem social contêm dados pessoais altamente sensíveis. O manuseio deve respeitar as diretrizes da Lei Geral de Proteção de Dados.</p></div><span className="lgpd-lock">DADOS SENSÍVEIS</span></div>
       <div className="triage-layout">
-        <section className="panel case-list-panel"><div className="case-list-heading"><div><span className="eyebrow">ACOMPANHAMENTO</span><h2>Casos em andamento <span className="case-total">{cases.length}</span></h2></div><button className="icon-button" type="button" aria-label="Filtrar casos"><Icon name="filter" size={18} /></button></div>
-          <label className="search-field case-search"><Icon name="search" size={16} /><input placeholder="Buscar por nome..." aria-label="Buscar por nome" /></label>
+        <section className="panel case-list-panel"><div className="case-list-heading"><div><span className="eyebrow">ACOMPANHAMENTO</span><h2>Casos em andamento <span className="case-total">{cases.length}</span></h2></div><div className="popover-anchor"><button className="icon-button" type="button" aria-label="Filtrar casos" aria-expanded={filterOpen} onClick={() => setFilterOpen((open) => !open)}><Icon name="filter" size={18} /></button>{filterOpen && <div className="popover triage-filter-menu"><label className="form-label" htmlFor="triage-filter">Status</label><select id="triage-filter" className="modal-input" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>Todos</option><option>Pendente</option><option>Em atendimento</option><option>Encaminhado</option><option>Aguardando retorno</option><option>Concluído</option></select></div>}</div></div>
+          <label className="search-field case-search"><Icon name="search" size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por nome..." aria-label="Buscar por nome" /></label>
           {loading && <LoadingState label="Carregando casos..." />}
-          <div className="case-list">{cases.map((socialCase, index) => <button type="button" key={socialCase.id || index} className={`case-item${String(socialCase.id) === String(selectedId) ? ' selected' : ''}`} onClick={() => { setSelectedId(socialCase.id); setStatus(socialCase.status || 'Pendente'); setNotes(socialCase.notes || ''); setSaved(false); setMessage(''); }}><Avatar name={socialCase.name || socialCase.fullName} color={['rose', 'blue', 'amber', 'lilac'][index % 4]} /><span className="case-item-copy"><strong>{socialCase.name || socialCase.fullName || 'Assistido'}</strong><small>{socialCase.time || socialCase.createdAt || 'Hoje'}</small><StatusBadge tone={statusTone(socialCase.status)}>{socialCase.status || 'Pendente'}</StatusBadge></span><Icon name="chevronRight" size={16} /></button>)}</div>
-          {!loading && cases.length === 0 && <EmptyState title="Nenhum caso registrado" />}
-          <button className="case-history-link" type="button"><Icon name="clock" size={15} /> Ver histórico de atendimentos</button>
+          <div className="case-list">{visibleCases.map((socialCase, index) => <button type="button" key={socialCase.id || index} className={`case-item${String(socialCase.id) === String(selectedId) ? ' selected' : ''}`} onClick={() => { setSelectedId(socialCase.id); setStatus(socialCase.status || 'Pendente'); setNotes(socialCase.notes || ''); setSaved(false); setMessage(''); }}><Avatar name={socialCase.name || socialCase.fullName} color={['rose', 'blue', 'amber', 'lilac'][index % 4]} /><span className="case-item-copy"><strong>{socialCase.name || socialCase.fullName || 'Assistido'}</strong><small>{socialCase.time || socialCase.createdAt || 'Hoje'}</small><StatusBadge tone={statusTone(socialCase.status)}>{socialCase.status || 'Pendente'}</StatusBadge></span><Icon name="chevronRight" size={16} /></button>)}</div>
+          {!loading && visibleCases.length === 0 && <EmptyState title="Nenhum caso encontrado" />}
+          <button className="case-history-link" type="button" onClick={() => setModal({ type: 'caseHistory', title: 'Histórico de atendimentos', cases })}><Icon name="clock" size={15} /> Ver histórico de atendimentos</button>
         </section>
-        {selectedCase ? <section className="panel case-detail-panel"><div className="case-detail-header"><div><span className="eyebrow">DETALHES DO ATENDIMENTO</span><div className="case-title-row"><h2>{selectedCase.name || selectedCase.fullName}</h2><StatusBadge tone={statusTone(status)}>{status}</StatusBadge></div><span className="case-opened"><Icon name="clock" size={14} />Solicitação recebida {selectedCase.time || selectedCase.createdAt || 'hoje'}</span></div><button className="icon-button" type="button" aria-label="Mais opções do caso"><Icon name="more" size={19} /></button></div>
+        {selectedCase ? <section className="panel case-detail-panel"><div className="case-detail-header"><div><span className="eyebrow">DETALHES DO ATENDIMENTO</span><div className="case-title-row"><h2>{selectedCase.name || selectedCase.fullName}</h2><StatusBadge tone={statusTone(status)}>{status}</StatusBadge></div><span className="case-opened"><Icon name="clock" size={14} />Solicitação recebida {selectedCase.time || selectedCase.createdAt || 'hoje'}</span></div><button className="icon-button" type="button" aria-label="Mais opções do caso" onClick={() => setModal({ type: 'caseDetails', title: 'Dados do atendimento', item: selectedCase })}><Icon name="more" size={19} /></button></div>
           <div className="case-facts"><div><span>CPF</span><strong>***.452.***-09</strong></div><div><span>Tempo de membro</span><strong>2 anos e 4 meses</strong></div><div><span>Responsável</span><strong><Avatar name="Pr. Carlos" color="green" small /> Pr. Carlos</strong></div></div>
           <div className="detail-divider" />
           <div className="case-section-title"><span className="case-section-icon"><Icon name="heart" size={16} /></span><div><h3>Demandas e Necessidades Declaradas</h3><span>Informações compartilhadas pelo assistido</span></div></div>
           <div className="demand-note"><span>“</span><p>{selectedCase.demand || selectedCase.description || 'O assistido solicitou acolhimento e orientação da equipe de assistência social.'}</p></div>
-          <label className="form-label" htmlFor="triage-status">Atualizar status de atendimento</label><div className="select-wrap"><select id="triage-status" value={status} onChange={(event) => { setStatus(event.target.value); setSaved(false); }}><option>Pendente</option><option>Em atendimento</option><option>Aguardando retorno</option><option>Concluído</option></select><Icon name="chevronDown" size={16} /></div>
+          <label className="form-label" htmlFor="triage-status">Atualizar status de atendimento</label><div className="select-wrap"><select id="triage-status" value={status} onChange={(event) => { const nextStatus = event.target.value; setStatus(nextStatus); setSaved(false); updateCase({ status: nextStatus }); }}><option>Pendente</option><option>Em atendimento</option><option>Encaminhado</option><option>Aguardando retorno</option><option>Concluído</option></select><Icon name="chevronDown" size={16} /></div>
           <label className="form-label notes-label" htmlFor="triage-notes">Notas internas <span>Visíveis apenas para a equipe autorizada</span></label><textarea id="triage-notes" className="notes-input" rows="3" value={notes} onChange={(event) => { setNotes(event.target.value); setSaved(false); }} placeholder="Registre observações importantes sobre o atendimento..." />
           {message && <p className={`inline-message${message.startsWith('Não') ? ' inline-error' : ''}`} role="status">{message}</p>}
           <div className="case-actions"><button className="button button-secondary" type="button" onClick={() => updateCase()} disabled={saved}><Icon name={saved ? 'check' : 'file'} size={16} />{saved ? 'Notas salvas' : 'Salvar notas'}</button><button className="button button-primary" type="button" onClick={() => updateCase({ forwarded: true })}><Icon name="send" size={16} /> Encaminhar para Assistente Social</button></div>
@@ -429,6 +512,8 @@ function statusTone(value = '') {
 
 function EmploymentPage({ setModal }) {
   const [tab, setTab] = useState('courses');
+  const [statusFilter, setStatusFilter] = useState('Todos');
+  const [filterOpen, setFilterOpen] = useState(false);
   const [courses, setCourses] = useState(demoCourses);
   const [jobs, setJobs] = useState(demoJobs);
   const [loading, setLoading] = useState(true);
@@ -457,15 +542,18 @@ function EmploymentPage({ setModal }) {
     setJobs((current) => [{ ...values, ...(created || {}), id: created?.id || Date.now() }, ...current]);
   }
   const items = tab === 'courses' ? courses : jobs;
+  const visibleCourses = statusFilter === 'Todos' ? courses : courses.filter((course) => (course.status || 'Aprovado').toLowerCase() === statusFilter.toLowerCase());
+  const visibleJobs = statusFilter === 'Todos' ? jobs : jobs.filter((job) => (job.status || 'Aprovado').toLowerCase() === statusFilter.toLowerCase());
+  const visibleItems = tab === 'courses' ? visibleCourses : visibleJobs;
 
   return (
     <>
       <ConnectionNotice error={error} onDismiss={() => setError('')} />
       <SectionHeading eyebrow="OPORTUNIDADES PARA CRESCER" title="Empregabilidade e Cursos" description="Conectando talentos a novas oportunidades de trabalho e aprendizado." action={<button className="button button-primary" type="button" onClick={() => setModal({ type: tab === 'courses' ? 'course' : 'job', title: tab === 'courses' ? 'Novo curso' : 'Nova vaga', onSave: tab === 'courses' ? saveCourse : saveJob })}><Icon name="plus" size={17} /> {tab === 'courses' ? 'Novo curso' : 'Nova vaga'}</button>} />
       <div className="employment-intro"><span className="employment-intro-icon"><Icon name="graduation" size={22} /></span><div><strong>Oportunidades que transformam histórias</strong><p>Encontre cursos e vagas preparados para fortalecer a comunidade.</p></div><div className="employment-stats"><span><strong>{jobs.length}</strong> vagas abertas</span><i /><span><strong>{courses.length}</strong> cursos locais</span></div></div>
-      <section className="panel opportunities-panel"><div className="opportunity-toolbar"><div className="opportunity-tabs" role="tablist" aria-label="Tipo de oportunidade"><button role="tab" aria-selected={tab === 'jobs'} className={`opportunity-tab${tab === 'jobs' ? ' active' : ''}`} type="button" onClick={() => setTab('jobs')}><Icon name="briefcase" size={17} />Vagas de emprego<span>{jobs.length}</span></button><button role="tab" aria-selected={tab === 'courses'} className={`opportunity-tab${tab === 'courses' ? ' active' : ''}`} type="button" onClick={() => setTab('courses')}><Icon name="graduation" size={17} />Cursos locais<span>{courses.length}</span></button></div><button className="button button-filter" type="button"><Icon name="filter" size={16} /> Filtrar</button></div>
+      <section className="panel opportunities-panel"><div className="opportunity-toolbar"><div className="opportunity-tabs" role="tablist" aria-label="Tipo de oportunidade"><button role="tab" aria-selected={tab === 'jobs'} className={`opportunity-tab${tab === 'jobs' ? ' active' : ''}`} type="button" onClick={() => setTab('jobs')}><Icon name="briefcase" size={17} />Vagas de emprego<span>{jobs.length}</span></button><button role="tab" aria-selected={tab === 'courses'} className={`opportunity-tab${tab === 'courses' ? ' active' : ''}`} type="button" onClick={() => setTab('courses')}><Icon name="graduation" size={17} />Cursos locais<span>{courses.length}</span></button></div><div className="popover-anchor"><button className="button button-filter" type="button" aria-expanded={filterOpen} onClick={() => setFilterOpen((open) => !open)}><Icon name="filter" size={16} /> Filtrar</button>{filterOpen && <div className="popover triage-filter-menu"><label className="form-label" htmlFor="opportunity-filter">Moderação</label><select id="opportunity-filter" className="modal-input" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>Todos</option><option>Aprovado</option><option>Pendente</option></select></div>}</div></div>
         {loading && <LoadingState label="Buscando oportunidades..." />}
-        {items.length ? tab === 'courses' ? <div className="course-grid">{courses.map((course, index) => <article className="course-card" key={course.id || index}><div className={`course-art course-art-${course.color || ['green', 'blue', 'orange', 'rose'][index % 4]}`}><span className="course-symbol"><Icon name={course.icon || ['clipboard', 'grid', 'users', 'heart'][index % 4]} size={26} /></span><span className="course-art-dots">✦ &nbsp; ·</span><span className="course-category">{course.category || 'CURSO LOCAL'}</span></div><div className="course-card-content"><div className="course-card-top"><StatusBadge tone={(course.status || 'Aprovado').toLowerCase() === 'pendente' ? 'orange' : 'green'}>{course.status || 'Aprovado'}</StatusBadge><button className="icon-button" type="button" aria-label={`Mais opções para ${course.title}`}><Icon name="more" size={17} /></button></div><h3>{course.title || course.name || 'Curso da comunidade'}</h3><p>{course.description || 'Uma oportunidade de aprendizado e desenvolvimento para a nossa comunidade.'}</p><div className="course-date"><Icon name="calendar" size={15} />{course.dates || course.period || 'Inscrições abertas'}</div><button className="course-manage" type="button">Gerenciar inscrições <Icon name="arrowRight" size={15} /></button></div></article>)}</div> : <div className="job-list">{jobs.map((job, index) => <article className="job-card" key={job.id || index}><span className={`job-icon job-${job.color || ['blue', 'orange', 'rose'][index % 3]}`}><Icon name="briefcase" size={20} /></span><div className="job-content"><span className="job-posted">{job.posted || 'Oportunidade aberta'}</span><h3>{job.title || job.name || 'Vaga de emprego'}</h3><p>{job.company || job.employer || 'Empresa parceira'} <i /> {job.location || job.city || 'Cachoeira'}</p></div><span className="job-type">{job.type || 'Integral'}</span><button className="button button-secondary" type="button">Ver candidatos <Icon name="arrowRight" size={15} /></button></article>)}</div> : <EmptyState title={tab === 'courses' ? 'Nenhum curso disponível' : 'Nenhuma vaga disponível'} description="As novas oportunidades aparecerão aqui." />}
+        {visibleItems.length ? tab === 'courses' ? <div className="course-grid">{visibleCourses.map((course, index) => <article className="course-card" key={course.id || index}><div className={`course-art course-art-${course.color || ['green', 'blue', 'orange', 'rose'][index % 4]}`}><span className="course-symbol"><Icon name={course.icon || ['clipboard', 'grid', 'users', 'heart'][index % 4]} size={26} /></span><span className="course-art-dots">✦ &nbsp; ·</span><span className="course-category">{course.category || 'CURSO LOCAL'}</span></div><div className="course-card-content"><div className="course-card-top"><StatusBadge tone={(course.status || 'Aprovado').toLowerCase() === 'pendente' ? 'orange' : 'green'}>{course.status || 'Aprovado'}</StatusBadge><button className="icon-button" type="button" aria-label={`Detalhes de moderação de ${course.title}`} onClick={() => setModal({ type: 'moderation', title: 'Moderação do curso', item: course })}><Icon name="more" size={17} /></button></div><h3>{course.title || course.name || 'Curso da comunidade'}</h3><p>{course.description || 'Uma oportunidade de aprendizado e desenvolvimento para a nossa comunidade.'}</p><div className="course-date"><Icon name="calendar" size={15} />{course.dates || course.period || 'Inscrições abertas'}</div><button className="course-manage" type="button" onClick={() => setModal({ type: 'registrations', title: 'Inscrições do curso', item: course })}>Gerenciar inscrições <Icon name="arrowRight" size={15} /></button></div></article>)}</div> : <div className="job-list">{visibleJobs.map((job, index) => <article className="job-card" key={job.id || index}><span className={`job-icon job-${job.color || ['blue', 'orange', 'rose'][index % 3]}`}><Icon name="briefcase" size={20} /></span><div className="job-content"><span className="job-posted">{job.posted || 'Oportunidade aberta'}</span><h3>{job.title || job.name || 'Vaga de emprego'}</h3><p>{job.company || job.employer || 'Empresa parceira'} <i /> {job.location || job.city || 'Cachoeira'}</p></div><span className="job-type">{job.type || 'Integral'}</span><button className="button button-secondary" type="button" onClick={() => setModal({ type: 'registrations', title: 'Candidaturas da vaga', item: job })}>Gerenciar inscrições <Icon name="arrowRight" size={15} /></button></article>)}</div> : <EmptyState title={items.length ? 'Nenhum resultado para este filtro' : tab === 'courses' ? 'Nenhum curso disponível' : 'Nenhuma vaga disponível'} description="Altere o filtro ou cadastre uma nova oportunidade." />}
       </section>
       <div className="employment-footer"><span><Icon name="heart" size={16} />Cada oportunidade abre um novo caminho.</span><a href="/membros">Conheça a comunidade <Icon name="arrowRight" size={14} /></a></div>
     </>
@@ -474,6 +562,7 @@ function EmploymentPage({ setModal }) {
 
 function EventsPage({ setModal }) {
   const [events, setEvents] = useState(demoEvents);
+  const [month, setMonth] = useState(new Date(2026, 9, 1));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -487,33 +576,64 @@ function EventsPage({ setModal }) {
     const created = await createEvent(values);
     setEvents((current) => [{ ...values, ...(created || {}), id: created?.id || Date.now() }, ...current]);
   }
-  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="VIDA EM COMUNIDADE" title="Eventos" description="Celebrações, encontros e momentos especiais da nossa igreja." action={<button className="button button-primary" type="button" onClick={() => setModal({ type: 'event', title: 'Novo evento', onSave: saveEvent })}><Icon name="plus" size={17} /> Novo evento</button>} /><section className="panel calendar-panel"><div className="calendar-toolbar"><div><span className="eyebrow">AGENDA DA COMUNIDADE</span><h2>Outubro <span>2026</span></h2></div><div className="calendar-controls"><button className="icon-button" type="button" aria-label="Mês anterior"><Icon name="chevronLeft" size={17} /></button><button className="button button-secondary" type="button">Hoje</button><button className="icon-button" type="button" aria-label="Próximo mês"><Icon name="chevronRight" size={17} /></button></div></div>{loading && <LoadingState />}{events.length ? <div className="full-event-list">{events.map((event, index) => <article className="full-event-row" key={event.id || index}><div className={`event-date event-${event.color || ['green', 'blue', 'orange'][index % 3]}`}><strong>{event.day || ['12', '18', '25'][index % 3]}</strong><span>{event.month || 'OUT'}</span></div><div className="full-event-main"><h3>{event.title || event.name || 'Evento da comunidade'}</h3><div><span><Icon name="clock" size={14} />{event.time || 'Domingo, 18h'}</span><span><Icon name="pin" size={14} />{event.location || 'Templo Principal'}</span></div></div><StatusBadge>Confirmado</StatusBadge><button className="icon-button" type="button" aria-label={`Mais opções para ${event.title}`}><Icon name="more" size={18} /></button></article>)}</div> : <EmptyState title="Sua agenda está vazia" description="Adicione o primeiro evento da comunidade." />}</section></>;
+  const monthTitle = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(month);
+  const monthEvents = events.filter((event) => {
+    if (!event.date) return true;
+    const date = new Date(event.date);
+    return !Number.isNaN(date.valueOf()) && date.getMonth() === month.getMonth() && date.getFullYear() === month.getFullYear();
+  });
+  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="VIDA EM COMUNIDADE" title="Eventos" description="Celebrações, encontros e momentos especiais da nossa igreja." action={<button className="button button-primary" type="button" onClick={() => setModal({ type: 'event', title: 'Novo evento', onSave: saveEvent })}><Icon name="plus" size={17} /> Novo evento</button>} /><section className="panel calendar-panel"><div className="calendar-toolbar"><div><span className="eyebrow">AGENDA DA COMUNIDADE</span><h2>{monthTitle}</h2></div><div className="calendar-controls"><button className="icon-button" type="button" aria-label="Mês anterior" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))}><Icon name="chevronLeft" size={17} /></button><button className="button button-secondary" type="button" onClick={() => setMonth(new Date())}>Hoje</button><button className="icon-button" type="button" aria-label="Próximo mês" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))}><Icon name="chevronRight" size={17} /></button></div></div>{loading && <LoadingState />}{monthEvents.length ? <div className="full-event-list">{monthEvents.map((event, index) => <article className="full-event-row" key={event.id || index}><div className={`event-date event-${event.color || ['green', 'blue', 'orange'][index % 3]}`}><strong>{event.day || (event.date ? String(new Date(event.date).getDate()).padStart(2, '0') : ['12', '18', '25'][index % 3])}</strong><span>{event.month || new Intl.DateTimeFormat('pt-BR', { month: 'short' }).format(month).replace('.', '').toUpperCase()}</span></div><div className="full-event-main"><h3>{event.title || event.name || 'Evento da comunidade'}</h3><div><span><Icon name="clock" size={14} />{event.time || event.startTime || 'Domingo, 18h'}</span><span><Icon name="pin" size={14} />{event.location || 'Templo Principal'}</span></div></div><StatusBadge>Confirmado</StatusBadge><button className="icon-button" type="button" aria-label={`Detalhes de ${event.title || 'evento'}`} onClick={() => setModal({ type: 'eventDetails', title: 'Detalhes do evento', item: event })}><Icon name="more" size={18} /></button></article>)}</div> : <EmptyState title="Sua agenda está vazia" description="Adicione o primeiro evento da comunidade." />}</section></>;
 }
 
-function ScalesPage() {
+function ScalesPage({ setModal, onNavigate }) {
   const [scales, setScales] = useState([]);
+  const [members, setMembers] = useState(demoMembers);
+  const [membersLoaded, setMembersLoaded] = useState(false);
+  const [expandedId, setExpandedId] = useState(null);
   const [remoteLoaded, setRemoteLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    getScales().then((data) => {
-      if (active) {
-        setScales(normaliseList(data));
+    Promise.allSettled([getScales(), getMembers()]).then(([scaleResult, memberResult]) => {
+      if (!active) return;
+      const failures = [];
+      if (scaleResult.status === 'fulfilled') {
+        setScales(normaliseList(scaleResult.value));
         setRemoteLoaded(true);
+      } else failures.push(scaleResult.reason.message);
+      if (memberResult.status === 'fulfilled') {
+        setMembers(normaliseList(memberResult.value));
+        setMembersLoaded(true);
       }
-    })
-      .catch((cause) => { if (active) setError(cause.message); })
-      .finally(() => { if (active) setLoading(false); });
+      else failures.push(memberResult.reason.message);
+      if (failures.length) setError(failures.join(' '));
+    }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
+  async function saveScale(values) {
+    if (!membersLoaded) throw new Error('Reconecte à API para confirmar o status do voluntário.');
+    const volunteer = members.find((member) => String(member.id) === String(values.volunteer));
+    if (!volunteer || (volunteer.status || 'Ativo').toLowerCase() !== 'ativo') {
+      throw new Error('Selecione um voluntário ativo para a escala.');
+    }
+    const conflict = scales.some((scale) => (
+      (String(scale.volunteerId || scale.volunteer) === String(values.volunteer) || scale.volunteer === (volunteer.name || volunteer.fullName))
+      && new Date(scale.date).getTime() === new Date(values.date).getTime()
+    ));
+    if (conflict) throw new Error('Este voluntário já possui uma escala nesse horário.');
+    const payload = { ministry: values.ministry, date: values.date, volunteer: volunteer.name || volunteer.fullName };
+    const created = await createScale(payload);
+    setScales((current) => [{ ...payload, ...(created || {}), id: created?.id || Date.now(), status: 'Confirmada' }, ...current]);
+    setRemoteLoaded(true);
+  }
   const sampleScales = remoteLoaded ? scales : [
     { name: 'Recepção e boas-vindas', event: 'Culto de Celebração · 12 out, 18h', people: '4 voluntários', status: 'Completa', color: 'mint' },
     { name: 'Louvor e adoração', event: 'Culto de Celebração · 12 out, 18h', people: '6 voluntários', status: 'Completa', color: 'lilac' },
     { name: 'Ação social', event: 'Ação Social · 25 out, 9h', people: '8 voluntários', status: 'Completa', color: 'rose' },
     { name: 'Ministério infantil', event: 'Encontro de Famílias · 18 out, 19h', people: '5 voluntários', status: 'Completa', color: 'amber' },
   ];
-  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="SERVIR COM ALEGRIA" title="Escalas de Voluntários" description="Organize equipes e acompanhe quem está servindo em cada encontro." action={<button className="button button-primary" type="button"><Icon name="plus" size={17} /> Nova escala</button>} /><div className="metrics-grid scales-metrics"><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-lilac"><Icon name="users" size={18} /></span><span className="metric-trend">ESTE MÊS</span></div><span className="metric-label">Voluntários ativos</span><strong className="metric-value">34</strong><span className="metric-change">Servindo em 6 ministérios</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-green"><Icon name="check" size={18} /></span><span className="metric-trend">100%</span></div><span className="metric-label">Vagas preenchidas</span><strong className="metric-value">18<span className="metric-denom">/18</span></strong><span className="metric-change">Escalas confirmadas</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-blue"><Icon name="calendar" size={18} /></span></div><span className="metric-label">Próximo compromisso</span><strong className="metric-value metric-date-value">12 <small>OUT</small></strong><span className="metric-change">Culto de Celebração</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-orange"><Icon name="heart" size={18} /></span></div><span className="metric-label">Ministérios ativos</span><strong className="metric-value">06</strong><span className="metric-change">Equipes em serviço</span></article></div><section className="panel scales-panel"><div className="panel-heading"><div><span className="eyebrow">EQUIPE EM SERVIÇO</span><h2>Próximas escalas</h2></div><button className="button button-secondary" type="button"><Icon name="calendar" size={15} /> Ver calendário</button></div>{loading && <LoadingState />}{sampleScales.length ? <div className="scale-list">{sampleScales.map((scale, index) => <article className="scale-row" key={scale.id || index}><span className={`scale-icon scale-${scale.color || 'mint'}`}><Icon name="users" size={18} /></span><div><strong>{scale.name || scale.title || 'Equipe voluntária'}</strong><span>{scale.event || 'Culto da comunidade · 18h'}</span></div><span className="scale-people">{scale.people || `${scale.volunteers?.length || 4} voluntários`}</span><StatusBadge>{scale.status || 'Completa'}</StatusBadge><button className="icon-button" type="button" aria-label={`Ver escala ${scale.name}`}><Icon name="chevronRight" size={16} /></button></article>)}</div> : <EmptyState title="Nenhuma escala planejada" />}</section></>;
+  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="SERVIR COM ALEGRIA" title="Escalas de Voluntários" description="Organize equipes e acompanhe quem está servindo em cada encontro." action={<button className="button button-primary" type="button" onClick={() => setModal({ type: 'scale', title: 'Nova escala', members: membersLoaded ? members.filter((member) => (member.status || 'Ativo').toLowerCase() === 'ativo') : [], onSave: saveScale })}><Icon name="plus" size={17} /> Nova escala</button>} /><div className="metrics-grid scales-metrics"><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-lilac"><Icon name="users" size={18} /></span><span className="metric-trend">ESTE MÊS</span></div><span className="metric-label">Voluntários ativos</span><strong className="metric-value">{members.filter((member) => (member.status || 'Ativo').toLowerCase() === 'ativo').length}</strong><span className="metric-change">Membros disponíveis</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-green"><Icon name="check" size={18} /></span><span className="metric-trend">{sampleScales.length ? 'ATIVAS' : '0'}</span></div><span className="metric-label">Escalas cadastradas</span><strong className="metric-value">{sampleScales.length}</strong><span className="metric-change">Equipes confirmadas</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-blue"><Icon name="calendar" size={18} /></span></div><span className="metric-label">Próximo compromisso</span><strong className="metric-value metric-date-value">{sampleScales.length ? '12' : '—'} <small>OUT</small></strong><span className="metric-change">Confira o calendário</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-orange"><Icon name="heart" size={18} /></span></div><span className="metric-label">Ministérios ativos</span><strong className="metric-value">{new Set(scales.map((scale) => scale.ministry || scale.name)).size || '04'}</strong><span className="metric-change">Equipes em serviço</span></article></div><section className="panel scales-panel"><div className="panel-heading"><div><span className="eyebrow">EQUIPE EM SERVIÇO</span><h2>Próximas escalas</h2></div><button className="button button-secondary" type="button" onClick={() => onNavigate(null, '/eventos')}><Icon name="calendar" size={15} /> Ver calendário</button></div>{loading && <LoadingState />}{sampleScales.length ? <div className="scale-list">{sampleScales.map((scale, index) => { const key = scale.id || index; const expanded = expandedId === key; return <article className={`scale-row${expanded ? ' scale-expanded' : ''}`} key={key}><span className={`scale-icon scale-${scale.color || 'mint'}`}><Icon name="users" size={18} /></span><div><strong>{scale.name || scale.ministry || scale.title || 'Equipe voluntária'}</strong><span>{scale.event || scale.date || 'Culto da comunidade · 18h'}</span>{expanded && <span className="scale-detail">Voluntários: {scale.volunteer || scale.people || scale.volunteers?.map((person) => person.name || person).join(', ') || 'A confirmar'}</span>}</div><span className="scale-people">{scale.people || `${scale.volunteers?.length || 1} voluntário(s)`}</span><StatusBadge>{scale.status || 'Completa'}</StatusBadge><button className="icon-button" type="button" aria-label={`${expanded ? 'Recolher' : 'Ver'} escala ${scale.name || scale.ministry || ''}`} aria-expanded={expanded} onClick={() => setExpandedId(expanded ? null : key)}><Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={16} /></button></article>; })}</div> : <EmptyState title="Nenhuma escala planejada" />}</section></>;
 }
 
 function FinancePage() {
@@ -521,6 +641,13 @@ function FinancePage() {
   const [remoteLoaded, setRemoteLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [month, setMonth] = useState(new Date(2026, 9, 1));
+  const [category, setCategory] = useState('Todas');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterRef = useRef(null);
+  useClickOutside(filterRef, () => setFilterOpen(false));
   useEffect(() => {
     let active = true;
     getFinanceSummary().then((data) => {
@@ -534,18 +661,69 @@ function FinancePage() {
     return () => { active = false; };
   }, []);
   const transactions = remoteLoaded ? (summary?.transactions || []) : [
-    { title: 'Oferta de domingo', category: 'Contribuições', date: '26 out, 2026', amount: '+ R$ 2.450,00', type: 'in' },
-    { title: 'Apoio cesta básica', category: 'Ação social', date: '24 out, 2026', amount: '− R$ 680,00', type: 'out' },
-    { title: 'Dízimos da semana', category: 'Contribuições', date: '19 out, 2026', amount: '+ R$ 4.120,00', type: 'in' },
-    { title: 'Materiais de limpeza', category: 'Manutenção', date: '18 out, 2026', amount: '− R$ 215,00', type: 'out' },
+    { title: 'Oferta de domingo', category: 'Contribuições', date: '2026-10-26', amount: 2450, type: 'in' },
+    { title: 'Apoio cesta básica', category: 'Ação Social', date: '2026-10-24', amount: -680, type: 'out' },
+    { title: 'Dízimos da semana', category: 'Contribuições', date: '2026-10-19', amount: 4120, type: 'in' },
+    { title: 'Materiais de limpeza', category: 'Manutenção', date: '2026-10-18', amount: -215, type: 'out' },
   ];
-  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="GESTÃO COM TRANSPARÊNCIA" title="Financeiro" description="Acompanhe as movimentações e cuide dos recursos da comunidade." action={<button className="button button-secondary" type="button"><Icon name="file" size={16} /> Exportar relatório</button>} /><div className="metrics-grid finance-metrics"><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-green"><Icon name="arrowUp" size={18} /></span><span className="metric-trend">ESTE MÊS</span></div><span className="metric-label">Entradas</span><strong className="metric-value">{summary?.income || 'R$ 8.450'}</strong><span className="metric-change">Contribuições e ofertas</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-orange"><Icon name="arrowRight" size={18} /></span><span className="metric-trend">ESTE MÊS</span></div><span className="metric-label">Saídas</span><strong className="metric-value">{summary?.expenses || 'R$ 2.180'}</strong><span className="metric-change">Despesas e ações sociais</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-blue"><Icon name="wallet" size={18} /></span></div><span className="metric-label">Saldo do mês</span><strong className="metric-value">{summary?.balance || 'R$ 6.270'}</strong><span className="metric-change">Atualizado hoje</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-lilac"><Icon name="heart" size={18} /></span></div><span className="metric-label">Ações sociais</span><strong className="metric-value">{summary?.socialActions || 'R$ 1.240'}</strong><span className="metric-change">Investidos na comunidade</span></article></div><section className="panel finance-panel"><div className="panel-heading"><div><span className="eyebrow">OUTUBRO 2026</span><h2>Movimentações recentes</h2></div><button className="button button-secondary" type="button"><Icon name="filter" size={15} /> Filtrar</button></div>{loading && <LoadingState />}{transactions.length ? <div className="transaction-list">{transactions.map((transaction, index) => <article className="transaction-row" key={transaction.id || index}><span className={`transaction-icon transaction-${transaction.type || 'in'}`}><Icon name={transaction.type === 'out' ? 'arrowRight' : 'arrowUp'} size={17} /></span><div><strong>{transaction.title || transaction.description || 'Movimentação'}</strong><span>{transaction.category || 'Geral'} <i /> {transaction.date || 'Hoje'}</span></div><strong className={`transaction-amount ${transaction.type === 'out' ? 'amount-out' : ''}`}>{transaction.amount || 'R$ 0,00'}</strong></article>)}</div> : <EmptyState title="Nenhuma movimentação registrada" />}</section></>;
+  function parsedDate(value) {
+    if (!value) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(value))) {
+      const [year, monthNumber, day] = String(value).split('-').map(Number);
+      return new Date(year, monthNumber - 1, day);
+    }
+    const isoDate = new Date(value);
+    if (!Number.isNaN(isoDate.valueOf())) return isoDate;
+    const match = String(value).match(/(\d{1,2})\s+([a-zç]{3})\.?,?\s+(\d{4})/i);
+    if (!match) return null;
+    const months = { jan: 0, fev: 1, mar: 2, abr: 3, mai: 4, jun: 5, jul: 6, ago: 7, set: 8, out: 9, nov: 10, dez: 11 };
+    const monthIndex = months[match[2].toLowerCase()];
+    return monthIndex === undefined ? null : new Date(Number(match[3]), monthIndex, Number(match[1]));
+  }
+  function amountValue(transaction) {
+    if (typeof transaction.amount === 'number') return transaction.amount;
+    const raw = String(transaction.amount || '').replace(/[−–]/g, '-').replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}(?:\D|$))/g, '').replace(',', '.');
+    return Number.parseFloat(raw) || 0;
+  }
+  const monthTransactions = transactions.filter((transaction) => {
+    const date = parsedDate(transaction.date || transaction.createdAt);
+    return !date || (date.getMonth() === month.getMonth() && date.getFullYear() === month.getFullYear());
+  });
+  const filteredTransactions = monthTransactions.filter((transaction) => {
+    const matchesCategory = category === 'Todas' || (transaction.category || '').toLowerCase() === category.toLowerCase();
+    const date = parsedDate(transaction.date || transaction.createdAt);
+    const dateKey = date ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` : '';
+    return matchesCategory && (!fromDate || (dateKey && dateKey >= fromDate)) && (!toDate || (dateKey && dateKey <= toDate));
+  });
+  const income = monthTransactions.reduce((sum, item) => sum + (item.type === 'out' ? 0 : Math.max(0, amountValue(item))), 0);
+  const expenses = monthTransactions.reduce((sum, item) => sum + (item.type === 'out' ? Math.abs(amountValue(item)) : Math.max(0, -amountValue(item))), 0);
+  const socialActions = monthTransactions.reduce((sum, item) => sum + (/ação social/i.test(item.category || '') ? Math.abs(amountValue(item)) : 0), 0);
+  const money = (value) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const monthTitle = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(month);
+  function exportReport() {
+    const rows = [['Descrição', 'Categoria', 'Data', 'Tipo', 'Valor'], ...filteredTransactions.map((transaction) => [
+      transaction.title || transaction.description || 'Movimentação',
+      transaction.category || 'Geral',
+      transaction.date || transaction.createdAt || '',
+      transaction.type === 'out' ? 'Saída' : 'Entrada',
+      amountValue(transaction).toFixed(2).replace('.', ','),
+    ])];
+    const csv = `\uFEFF${rows.map((row) => row.map((field) => `"${String(field).replace(/"/g, '""')}"`).join(';')).join('\r\n')}`;
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `relatorio-financeiro-${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="GESTÃO COM TRANSPARÊNCIA" title="Financeiro" description="Acompanhe as movimentações e cuide dos recursos da comunidade." action={<button className="button button-secondary" type="button" onClick={exportReport}><Icon name="file" size={16} /> Exportar relatório</button>} /><div className="metrics-grid finance-metrics"><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-green"><Icon name="arrowUp" size={18} /></span><span className="metric-trend">{monthTitle.toLocaleUpperCase('pt-BR')}</span></div><span className="metric-label">Entradas</span><strong className="metric-value">{money(income)}</strong><span className="metric-change">Contribuições e ofertas</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-orange"><Icon name="arrowRight" size={18} /></span><span className="metric-trend">{monthTitle.toLocaleUpperCase('pt-BR')}</span></div><span className="metric-label">Saídas</span><strong className="metric-value">{money(expenses)}</strong><span className="metric-change">Despesas e ações sociais</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-blue"><Icon name="wallet" size={18} /></span></div><span className="metric-label">Saldo do mês</span><strong className="metric-value">{money(income - expenses)}</strong><span className="metric-change">Atualizado pelas movimentações</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-lilac"><Icon name="heart" size={18} /></span></div><span className="metric-label">Ações sociais</span><strong className="metric-value">{money(socialActions)}</strong><span className="metric-change">Investidos na comunidade</span></article></div><section className="panel finance-panel"><div className="finance-month-controls"><button className="icon-button" type="button" aria-label="Mês anterior" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))}><Icon name="chevronLeft" size={17} /></button><strong>{monthTitle}</strong><button className="icon-button" type="button" aria-label="Próximo mês" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))}><Icon name="chevronRight" size={17} /></button></div><div className="panel-heading"><div><span className="eyebrow">{monthTitle.toLocaleUpperCase('pt-BR')}</span><h2>Movimentações recentes</h2></div><div className="popover-anchor" ref={filterRef}><button className="button button-secondary" type="button" aria-expanded={filterOpen} onClick={() => setFilterOpen((open) => !open)}><Icon name="filter" size={15} /> Filtrar</button>{filterOpen && <div className="popover finance-filter-popover"><label className="form-label" htmlFor="finance-category">Categoria</label><select id="finance-category" className="modal-input" value={category} onChange={(event) => setCategory(event.target.value)}><option>Todas</option><option>Contribuições</option><option>Manutenção</option><option>Ação Social</option></select><label className="form-label" htmlFor="finance-from">De</label><input id="finance-from" className="modal-input" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /><label className="form-label" htmlFor="finance-to">Até</label><input id="finance-to" className="modal-input" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /><button className="button button-secondary" type="button" onClick={() => { setCategory('Todas'); setFromDate(''); setToDate(''); }}>Limpar filtros</button></div>}</div></div>{loading && <LoadingState />}{filteredTransactions.length ? <div className="transaction-list">{filteredTransactions.map((transaction, index) => { const type = transaction.type || (amountValue(transaction) < 0 ? 'out' : 'in'); return <article className="transaction-row" key={transaction.id || index}><span className={`transaction-icon transaction-${type}`}><Icon name={type === 'out' ? 'arrowRight' : 'arrowUp'} size={17} /></span><div><strong>{transaction.title || transaction.description || 'Movimentação'}</strong><span>{transaction.category || 'Geral'} <i /> {parsedDate(transaction.date || transaction.createdAt)?.toLocaleDateString('pt-BR') || transaction.date || 'Hoje'}</span></div><strong className={`transaction-amount ${type === 'out' ? 'amount-out' : ''}`}>{typeof transaction.amount === 'number' ? money(Math.abs(transaction.amount)) : transaction.amount || 'R$ 0,00'}</strong></article>; })}</div> : <EmptyState title="Nenhuma movimentação registrada" description="Tente outro mês ou altere os filtros." />}</section></>;
 }
 
 function CreateModal({ modal, onClose }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   if (!modal) return null;
+  const isReadOnly = ['registrations', 'eventDetails', 'activityList', 'caseHistory', 'caseDetails', 'moderation'].includes(modal.type);
   async function submit(event) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget).entries());
@@ -554,9 +732,9 @@ function CreateModal({ modal, onClose }) {
     try {
       if (modal.onSave) await modal.onSave(values);
       else if (modal.type === 'member') await createMember(values);
-      else if (modal.type === 'course') await createCourse(values);
-      else if (modal.type === 'event') await createEvent(values);
-      else await createJob(values);
+      else if (modal.type === 'profile' || modal.type === 'settings') {
+        localStorage.setItem(`ieq-${modal.type}`, JSON.stringify(values));
+      }
       onClose();
     } catch (cause) {
       setError(cause.message);
@@ -571,33 +749,77 @@ function CreateModal({ modal, onClose }) {
           <div><span className="eyebrow">IEQ CACHOEIRA</span><h2 id="modal-title">{modal.title}</h2></div>
           <button className="icon-button" type="button" onClick={onClose} aria-label="Fechar"><Icon name="close" size={18} /></button>
         </div>
-        <form onSubmit={submit}>
-          <label className="form-label" htmlFor="create-name">{modal.type === 'member' ? 'Nome completo' : 'Título'}<span className="required-mark"> *</span></label>
-          <input id="create-name" name={modal.type === 'member' ? 'name' : 'title'} className="modal-input" required placeholder={modal.type === 'member' ? 'Nome da pessoa' : 'Nome da oportunidade'} autoFocus />
-          {modal.type !== 'member' && <><label className="form-label" htmlFor="create-description">Descrição</label><textarea id="create-description" name="description" rows="3" className="modal-input modal-textarea" placeholder="Conte um pouco mais..." /></>}
+        {isReadOnly ? <div className="modal-readonly">
+          {modal.type === 'eventDetails' ? <><strong>{modal.item?.title || 'Evento da comunidade'}</strong><p>{modal.item?.date ? new Date(modal.item.date).toLocaleString('pt-BR') : 'Data a confirmar'} · {modal.item?.location || 'Local a confirmar'}</p></> :
+            modal.type === 'moderation' ? <><strong>{modal.item?.title || modal.item?.name || 'Oportunidade'}</strong><p>Status atual: {modal.item?.status || 'Pendente'}</p><p>O fluxo de aprovação precisa ser concluído pela liderança na API de empregabilidade.</p></> :
+            modal.type === 'caseDetails' ? <><strong>{modal.item?.name || modal.item?.fullName || 'Assistido'}</strong><p>Status: {modal.item?.status || 'Pendente'}</p><p>{modal.item?.demand || modal.item?.description || 'Sem detalhes adicionais.'}</p><p>Este caso contém dados sensíveis. Compartilhe apenas com a equipe autorizada.</p></> :
+              modal.type === 'caseHistory' ? (modal.cases || []).length ? <ul>{modal.cases.map((item, index) => <li key={item.id || index}>{item.name || item.fullName} — {item.status || 'Pendente'} ({item.time || item.createdAt || 'sem data'})</li>)}</ul> : <EmptyState title="Nenhum atendimento registrado" /> :
+                modal.type === 'activityList' ? (modal.activities || []).length ? <ul>{modal.activities.map((item, index) => <li key={item.id || index}>{item.title || item.description} — {item.time || item.createdAt || ''}</li>)}</ul> : <EmptyState title="Nenhuma atividade registrada" /> :
+                  <>
+                    <p><strong>{modal.item?.title || 'Oportunidade'}</strong></p>
+                    {(modal.item?.registrations || modal.item?.applicants || []).length ? <ul>{(modal.item.registrations || modal.item.applicants).map((person, index) => <li key={person.id || index}>{person.name || person.fullName || person.email || 'Inscrito'}</li>)}</ul> : <EmptyState title="Nenhuma inscrição recebida" description="As inscrições aparecerão aqui quando estiverem disponíveis na API." />}
+                  </>}
+          <div className="modal-actions"><button className="button button-primary" type="button" onClick={onClose}>Fechar</button></div>
+        </div> : <form onSubmit={submit}>
           {modal.type === 'member' && <>
-            <label className="form-label" htmlFor="create-email">Email</label><input id="create-email" name="email" type="email" className="modal-input" placeholder="nome@email.com" />
-            <label className="form-label" htmlFor="create-phone">Telefone</label><input id="create-phone" name="phone" className="modal-input" placeholder="(41) 99999-9999" />
-            <label className="form-label" htmlFor="create-notes">Observações</label><input id="create-notes" name="notes" className="modal-input" placeholder="Informações adicionais (opcional)" />
+            <label className="form-label" htmlFor="create-name">Nome completo<span className="required-mark"> *</span></label><input id="create-name" name="name" className="modal-input" required defaultValue={modal.initialValues?.name || modal.initialValues?.fullName || ''} placeholder="Nome da pessoa" autoFocus />
+            <label className="form-label" htmlFor="create-birthDate">Data de nascimento</label><input id="create-birthDate" name="birthDate" type="date" className="modal-input" defaultValue={modal.initialValues?.birthDate?.slice?.(0, 10) || ''} />
+            <label className="form-label" htmlFor="create-address">Endereço</label><input id="create-address" name="address" className="modal-input" defaultValue={modal.initialValues?.address || ''} placeholder="Rua, número, bairro" />
+            <label className="form-label" htmlFor="create-phone">Telefone</label><input id="create-phone" name="phone" className="modal-input" defaultValue={modal.initialValues?.phone || ''} placeholder="(41) 99999-9999" />
+            <label className="form-label" htmlFor="create-email">E-mail<span className="required-mark"> *</span></label><input id="create-email" name="email" type="email" className="modal-input" required defaultValue={modal.initialValues?.email || ''} placeholder="nome@email.com" />
+            <label className="form-label" htmlFor="create-status">Status</label><select id="create-status" name="status" className="modal-input" defaultValue={modal.initialValues?.status || 'Ativo'}><option>Ativo</option><option>Inativo</option></select>
+            <label className="form-label" htmlFor="create-role">Perfil de acesso</label><select id="create-role" name="role" className="modal-input" defaultValue={modal.initialValues?.role || modal.initialValues?.access || 'Membro'}><option>Membro</option><option>Voluntário</option><option>Administrador</option></select>
+            <label className="consent-field"><input type="checkbox" name="lgpdAccepted" value="true" required defaultChecked={Boolean(modal.initialValues?.lgpdAccepted)} /> Li e aceito o tratamento dos meus dados conforme a LGPD.</label>
+          </>}
+          {['course', 'job', 'event'].includes(modal.type) && <>
+            <label className="form-label" htmlFor="create-name">{modal.type === 'event' ? 'Título do evento' : 'Título'}<span className="required-mark"> *</span></label><input id="create-name" name="title" className="modal-input" required defaultValue={modal.initialValues?.title || ''} placeholder="Título" autoFocus />
+            <label className="form-label" htmlFor="create-description">Descrição</label><textarea id="create-description" name="description" rows="3" className="modal-input modal-textarea" placeholder="Conte um pouco mais..." />
           </>}
           {modal.type === 'event' && <>
-            <label className="form-label" htmlFor="create-date">Data e horário</label><input id="create-date" name="date" type="datetime-local" className="modal-input" />
-            <label className="form-label" htmlFor="create-location">Local</label><input id="create-location" name="location" className="modal-input" placeholder="Templo Principal" />
+            <label className="form-label" htmlFor="create-date">Data e horário<span className="required-mark"> *</span></label><input id="create-date" name="date" type="datetime-local" className="modal-input" required />
+            <label className="form-label" htmlFor="create-location">Local<span className="required-mark"> *</span></label><input id="create-location" name="location" className="modal-input" required placeholder="Templo Principal" />
           </>}
-          {modal.type === 'course' && <><label className="form-label" htmlFor="create-dates">Período</label><input id="create-dates" name="dates" className="modal-input" placeholder="Ex.: 12 nov — 20 nov" /></>}
+          {modal.type === 'course' && <><label className="form-label" htmlFor="create-category">Categoria</label><input id="create-category" name="category" className="modal-input" placeholder="Ex.: Tecnologia" /><label className="form-label" htmlFor="create-dates">Período</label><input id="create-dates" name="dates" className="modal-input" placeholder="Ex.: 12 nov — 20 nov" /><p className="form-hint">O curso será enviado como pendente de moderação pela liderança.</p></>}
           {modal.type === 'job' && <>
             <label className="form-label" htmlFor="create-company">Empresa</label><input id="create-company" name="company" className="modal-input" placeholder="Nome da empresa" />
             <label className="form-label" htmlFor="create-location">Local</label><input id="create-location" name="location" className="modal-input" placeholder="Cachoeira · Presencial" />
+            <label className="form-label" htmlFor="create-type">Jornada</label><input id="create-type" name="type" className="modal-input" placeholder="Integral ou meio período" />
+            <p className="form-hint">A vaga ficará pendente de moderação pela liderança.</p>
+          </>}
+          {modal.type === 'scale' && <>
+            <label className="form-label" htmlFor="create-ministry">Ministério / equipe<span className="required-mark"> *</span></label><input id="create-ministry" name="ministry" className="modal-input" required placeholder="Ex.: Recepção" />
+            <label className="form-label" htmlFor="create-date">Data e horário<span className="required-mark"> *</span></label><input id="create-date" name="date" type="datetime-local" className="modal-input" required />
+            <label className="form-label" htmlFor="create-volunteer">Voluntário ativo<span className="required-mark"> *</span></label><select id="create-volunteer" name="volunteer" className="modal-input" required defaultValue=""><option value="" disabled>Selecione um voluntário</option>{modal.members?.map((member) => <option key={member.id} value={member.id}>{member.name || member.fullName}</option>)}</select>
+            {!modal.members?.length && <p className="form-hint">Nenhum membro ativo foi carregado. Reconecte à API para verificar a disponibilidade.</p>}
+          </>}
+          {modal.type === 'socialCase' && <>
+            <label className="form-label" htmlFor="create-member">Membro cadastrado<span className="required-mark"> *</span></label><select id="create-member" name="memberId" className="modal-input" required defaultValue=""><option value="" disabled>Selecione um membro</option>{modal.members?.map((member) => <option key={member.id} value={member.id}>{member.name || member.fullName}</option>)}</select>
+            <label className="form-label" htmlFor="create-demand">Demanda relatada<span className="required-mark"> *</span></label><textarea id="create-demand" name="demand" rows="4" className="modal-input modal-textarea" required />
+            <label className="consent-field"><input type="checkbox" name="confidential" value="true" required /> Confirmo que este registro contém dado sensível e será tratado com sigilo.</label>
+          </>}
+          {modal.type === 'profile' && <>
+            <label className="form-label" htmlFor="profile-name">Nome</label><input id="profile-name" name="name" className="modal-input" defaultValue="Pr. Carlos" />
+            <label className="form-label" htmlFor="profile-email">E-mail</label><input id="profile-email" name="email" type="email" className="modal-input" placeholder="E-mail da conta" />
+            <p className="form-hint">Perfil salvo neste navegador. O backend atual não oferece edição de conta.</p>
+          </>}
+          {modal.type === 'settings' && <>
+            <label className="consent-field"><input type="checkbox" name="emailNotifications" value="true" defaultChecked /> Receber avisos de atividades</label>
+            <label className="consent-field"><input type="checkbox" name="compactView" value="true" /> Usar visualização compacta</label>
+            <p className="form-hint">Preferências salvas neste navegador.</p>
           </>}
           {error && <p className="modal-error" role="alert">{error}</p>}
           <div className="modal-actions">
             <button className="button button-secondary" type="button" onClick={onClose}>Cancelar</button>
             <button className="button button-primary" disabled={saving} type="submit">{saving ? <><span className="spinner spinner-light" /> Salvando...</> : <><Icon name="check" size={16} /> Salvar</>}</button>
           </div>
-        </form>
+        </form>}
       </section>
     </div>
   );
+}
+
+function LoginPage() {
+  return <section className="panel login-panel"><span className="brand-symbol"><span>IEQ</span><i /></span><h1>Sessão encerrada</h1><p>A autenticação da aplicação ainda não está conectada a um provedor de login. Entre em contato com o administrador para recuperar o acesso.</p></section>;
 }
 
 function App() {
@@ -609,8 +831,8 @@ function App() {
     return () => window.removeEventListener('popstate', updatePath);
   }, []);
   function navigate(event, href) {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    event.preventDefault();
+    if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) return;
+    if (event) event.preventDefault();
     if (getPath() !== href) {
       window.history.pushState({}, '', href);
       setPath(href);
@@ -618,8 +840,20 @@ function App() {
       document.body.scrollTop = 0;
     }
   }
+  function logout() {
+    ['localStorage', 'sessionStorage'].forEach((storageName) => {
+      const storage = window[storageName];
+      Object.keys(storage).filter((key) => /token|auth|session/i.test(key)).forEach((key) => storage.removeItem(key));
+    });
+    setModal(null);
+    navigate(null, '/login');
+  }
+  function openProfile() {
+    setModal({ type: 'profile', title: 'Meu perfil' });
+  }
   const title = routeTitles[path] || routeTitles['/'];
-  return <div className="app-shell"><Sidebar activePath={routeTitles[path] ? path : '/'} onNavigate={navigate} /><main className="main-area"><Topbar title={title} /><div className="page-content">{path === '/' ? <DashboardPage setModal={setModal} /> : path === '/membros' ? <MembersPage setModal={setModal} /> : path === '/triagem' ? <TriagePage /> : path === '/empregabilidade' ? <EmploymentPage setModal={setModal} /> : path === '/eventos' ? <EventsPage setModal={setModal} /> : path === '/escalas' ? <ScalesPage /> : path === '/financeiro' ? <FinancePage /> : <DashboardPage setModal={setModal} />}<footer className="page-footer"><span>© 2026 IEQ Cachoeira</span><span>Feito com <span className="footer-heart">♥</span> para servir melhor.</span></footer></div></main><CreateModal modal={modal} onClose={() => setModal(null)} /></div>;
+  const activePath = path === '/triagem-social' ? '/triagem' : path;
+  return <div className="app-shell"><Sidebar activePath={routeTitles[activePath] ? activePath : '/'} onNavigate={navigate} onOpenProfile={openProfile} /><main className="main-area"><Topbar title={title} onNavigate={navigate} setModal={setModal} onLogout={logout} /><div className="page-content">{path === '/' ? <DashboardPage setModal={setModal} /> : path === '/membros' ? <MembersPage setModal={setModal} /> : path === '/triagem' || path === '/triagem-social' ? <TriagePage setModal={setModal} /> : path === '/empregabilidade' ? <EmploymentPage setModal={setModal} /> : path === '/eventos' ? <EventsPage setModal={setModal} /> : path === '/escalas' ? <ScalesPage setModal={setModal} onNavigate={navigate} /> : path === '/financeiro' ? <FinancePage /> : path === '/login' ? <LoginPage /> : <DashboardPage setModal={setModal} />}<footer className="page-footer"><span>© 2026 IEQ Cachoeira</span><span>Feito com <span className="footer-heart">♥</span> para servir melhor.</span></footer></div></main><CreateModal modal={modal} onClose={() => setModal(null)} /></div>;
 }
 
 export default App;
