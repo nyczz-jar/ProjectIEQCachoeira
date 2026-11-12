@@ -72,4 +72,5 @@ export const getCourses = () => get('/courses');
 export const createCourse = (payload) => post('/courses', payload);
 export const getJobs = () => get('/jobs');
 export const createJob = (payload) => post('/jobs', payload);
-export const getFinanceSummary = () => get('/finance/summary');
+export const getFinanceSummary = (month) => get(`/finance/summary${month ? `?month=${encodeURIComponent(month)}` : ''}`);
+export const createFinancialTransaction = (payload) => post('/finance/transactions', payload);

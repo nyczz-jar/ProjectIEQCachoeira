@@ -87,4 +87,46 @@ test('finance month navigation and category filter update the displayed transact
   expect(screen.queryByText('Oferta de domingo')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /próximo mês/i }));
   expect(screen.queryByText('Materiais de limpeza')).not.toBeInTheDocument();
+  await screen.findByText('Não foi possível conectar à API.', { exact: true });
+});
+
+test('finance form persists a transaction through the API', async () => {
+  global.fetch.mockImplementation((url, options = {}) => {
+    if (String(url).includes('/finance/summary')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ income: 0, expenses: 0, balance: 0, socialActions: 0, transactions: [] }),
+      });
+    }
+    if (String(url).includes('/finance/transactions') && options.method === 'POST') {
+      return Promise.resolve({
+        ok: true,
+        status: 201,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ id: 1 }),
+      });
+    }
+    return Promise.reject(new Error('API indisponível durante o teste'));
+  });
+
+  render(<App />);
+  await screen.findByText('Não foi possível conectar à API.', { exact: true });
+  fireEvent.click(screen.getByRole('link', { name: /financeiro/i }));
+  await screen.findByRole('button', { name: /nova movimentação/i });
+  fireEvent.click(screen.getByRole('button', { name: /nova movimentação/i }));
+  fireEvent.change(screen.getByLabelText(/descrição/i), { target: { value: 'Oferta de domingo' } });
+  fireEvent.change(screen.getByLabelText(/valor \(r\$\)/i), { target: { value: '120.50' } });
+  fireEvent.click(screen.getByRole('button', { name: /salvar/i }));
+
+  await screen.findByRole('button', { name: /nova movimentação/i });
+  const request = global.fetch.mock.calls.find(([url, options]) => String(url).includes('/finance/transactions') && options.method === 'POST');
+  expect(request).toBeDefined();
+  expect(JSON.parse(request[1].body)).toEqual({
+    tipo: 'entrada',
+    descricao: 'Oferta de domingo',
+    categoria: 'Contribuições',
+    valor: 120.5,
+  });
 });

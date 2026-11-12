@@ -2890,6 +2890,13 @@
   text-transform: capitalize;
 }
 
+.finance-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .finance-filter-popover {
   width: 245px;
   padding: 13px;

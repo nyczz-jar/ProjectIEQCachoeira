@@ -32,7 +32,7 @@ O cliente aguarda até 60 segundos pelas respostas da API (incluindo o tempo de 
 
 ## Endpoints pendentes no backend
 
-O backend atualmente incluído implementa leitura e criação de eventos, atividades, membros e escalas, além da leitura de triagens em `/social-riage`. Para persistir edição/inativação de membros, criação e atualização de triagens, cursos, vagas e resumos financeiros, o backend publicado precisa implementar os endpoints correspondentes (`PUT /members/:id`, `PATCH /social-triage/:id`, `POST /social-triage`, `/courses`, `/jobs` e `/finance/summary`). As telas exibem o erro retornado pela API nesses fluxos, em vez de indicar que a alteração foi salva.
+O backend atualmente incluído implementa leitura e criação de eventos, atividades, membros e escalas, leitura de triagens em `/social-riage` e movimentações financeiras em `/finance/summary` e `/finance/transactions`. Para persistir edição/inativação de membros, criação e atualização de triagens, cursos e vagas, o backend publicado precisa implementar os endpoints correspondentes (`PUT /members/:id`, `PATCH /social-triage/:id`, `POST /social-triage`, `/courses` e `/jobs`). As telas exibem o erro retornado pela API nesses fluxos, em vez de indicar que a alteração foi salva.
 
 ## Verificação
 
