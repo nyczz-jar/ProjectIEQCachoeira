@@ -74,6 +74,11 @@ export const login = (payload) => post('/auth/login', payload);
 export const getCurrentUser = () => get('/auth/me');
 export const verifyEmail = (token) => post('/auth/verify-email', { token });
 export const resendVerification = (email) => post('/auth/resend-verification', { email });
+export const getAdminUsers = () => get('/admin/users');
+export const updateUserRole = (id, role) => request(`/admin/users/${encodeURIComponent(id)}/role`, {
+  method: 'PATCH',
+  body: JSON.stringify({ role }),
+});
 export const getMembers = () => get('/members');
 export const createMember = (payload) => post('/members', payload);
 export const updateMember = (id, payload) => request(`/members/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) });

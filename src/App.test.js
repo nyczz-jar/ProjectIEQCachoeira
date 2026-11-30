@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import App from './App';
 import { AUTH_TOKEN_KEY } from './services/api';
@@ -15,9 +15,9 @@ function jsonResponse(body, status = 200) {
   };
 }
 
-function mockAuthenticatedFetch(implementation) {
+function mockAuthenticatedFetch(implementation, currentUser = authenticatedUser) {
   global.fetch = jest.fn((url, options = {}) => {
-    if (new URL(url).pathname === '/auth/me') return Promise.resolve(jsonResponse(authenticatedUser));
+    if (new URL(url).pathname === '/auth/me') return Promise.resolve(jsonResponse(currentUser));
     return implementation(url, options);
   });
 }
@@ -110,11 +110,71 @@ test('profile menu clears auth tokens and sends the user to the login route', as
   window.localStorage.setItem('auth-token', 'test-token');
   await renderApp();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
-  fireEvent.click(screen.getByRole('button', { name: /usuário teste admin/i }));
+  fireEvent.click(screen.getByRole('button', { name: /usuário teste administrador/i }));
   fireEvent.click(screen.getByRole('menuitem', { name: /encerrar sessão/i }));
   expect(window.localStorage.getItem('auth-token')).toBeNull();
   expect(screen.getByRole('heading', { name: /^entrar$/i })).toBeInTheDocument();
   window.localStorage.clear();
+});
+
+test('admin can open the user management section and promote a verified member', async () => {
+  window.history.replaceState({}, '', '/usuarios-permissoes');
+  const member = {
+    id: 'member-2',
+    nome: 'Membro Verificado',
+    email: 'member@example.com',
+    role: 'Membro',
+    emailVerificado: true,
+    createdAt: '2026-11-29T12:00:00.000Z',
+  };
+  mockAuthenticatedFetch((url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === '/admin/users' && !options.method) {
+      return Promise.resolve(jsonResponse([{
+        id: authenticatedUser.id,
+        nome: authenticatedUser.nome,
+        email: authenticatedUser.email,
+        role: 'ADMIN',
+        emailVerificado: true,
+        createdAt: '2026-11-30T12:00:00.000Z',
+      }, member]));
+    }
+    if (path === '/admin/users/member-2/role' && options.method === 'PATCH') {
+      return Promise.resolve(jsonResponse({ ...member, role: JSON.parse(options.body).role }));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${path}`));
+  });
+
+  await renderApp();
+  expect(screen.getByRole('link', { name: /usuários & líderes/i })).toBeInTheDocument();
+  expect(screen.getAllByText('Administrador').length).toBeGreaterThan(0);
+  expect(await screen.findByRole('heading', { name: /usuários & permissões/i })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Tornar Admin' }));
+  expect(await screen.findByRole('status')).toHaveTextContent(/perfil de membro verificado atualizado/i);
+  const request = global.fetch.mock.calls.find(([url]) => new URL(url).pathname === '/admin/users/member-2/role');
+  expect(request[1].method).toBe('PATCH');
+  expect(JSON.parse(request[1].body)).toEqual({ role: 'ADMIN' });
+});
+
+test('member cannot see the admin section or financial write controls', async () => {
+  window.history.replaceState({}, '', '/financeiro');
+  mockAuthenticatedFetch(() => Promise.reject(new Error('API indisponível')), {
+    ...authenticatedUser,
+    role: 'Membro',
+  });
+
+  await renderApp();
+  expect(screen.queryByRole('link', { name: /usuários & líderes/i })).not.toBeInTheDocument();
+  expect(screen.getAllByText('Membro').length).toBeGreaterThan(0);
+  expect(screen.getByRole('heading', { name: /^financeiro$/i })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /nova movimentação/i })).not.toBeInTheDocument();
+
+  act(() => {
+    window.history.replaceState({}, '', '/usuarios-permissoes');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await waitFor(() => expect(window.location.pathname).toBe('/'));
+  expect(screen.queryByRole('heading', { name: /usuários & permissões/i })).not.toBeInTheDocument();
 });
 
 test('register form enforces confirmation and submits new accounts to the API', async () => {

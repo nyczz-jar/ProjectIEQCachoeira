@@ -11,6 +11,7 @@ import {
   getCurrentUser,
   getCourses,
   getDashboardSummary,
+  getAdminUsers,
   getEvents,
   getFinanceSummary,
   getJobs,
@@ -23,6 +24,7 @@ import {
   verifyEmail,
   updateMember,
   updateSocialCase,
+  updateUserRole,
   AUTH_TOKEN_KEY,
 } from './services/api';
 
@@ -34,6 +36,7 @@ const navigation = [
   { label: 'Triagem Social', href: '/triagem', icon: 'heart' },
   { label: 'Empregabilidade', href: '/empregabilidade', icon: 'briefcase' },
   { label: 'Financeiro', href: '/financeiro', icon: 'wallet' },
+  { label: 'Usuários & Líderes', href: '/usuarios-permissoes', icon: 'userPlus', adminOnly: true },
 ];
 
 const demoMembers = [
@@ -80,6 +83,7 @@ const routeTitles = {
   '/triagem-social': 'Triagem Social',
   '/empregabilidade': 'Empregabilidade e Cursos',
   '/financeiro': 'Financeiro',
+  '/usuarios-permissoes': 'Usuários & Permissões',
   '/login': 'Entrar',
   '/cadastro': 'Cadastrar-se',
 };
@@ -135,6 +139,14 @@ function normaliseList(value) {
 
 function initials(name = '') {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'IE';
+}
+
+function sessionRoleName(role) {
+  return role === 'ADMIN' ? 'Administrador' : 'Membro';
+}
+
+function sessionRoleClass(role) {
+  return role === 'ADMIN' ? 'role-admin' : 'role-member';
 }
 
 function Avatar({ name, color = 'mint', small = false }) {
@@ -207,7 +219,7 @@ function Sidebar({ activePath, onNavigate, onOpenProfile, user }) {
       </a>
       <div className="sidebar-label">MENU PRINCIPAL</div>
       <nav className="sidebar-nav" aria-label="Navegação principal">
-        {navigation.map((item) => (
+        {navigation.filter((item) => !item.adminOnly || user?.role === 'ADMIN').map((item) => (
           <a key={item.href} href={item.href} onClick={(event) => onNavigate(event, item.href)} className={`nav-link${activePath === item.href ? ' active' : ''}`} aria-label={item.label} aria-current={activePath === item.href ? 'page' : undefined}>
             <Icon name={item.icon} size={19} /><span>{item.label}</span>
             {item.href === '/triagem' && <span className="nav-count">12</span>}
@@ -218,7 +230,7 @@ function Sidebar({ activePath, onNavigate, onOpenProfile, user }) {
         <div className="sidebar-help"><span className="help-mark"><Icon name="heart" size={17} /></span><strong>Uma comunidade<br />que cuida.</strong><span>Juntos, fazemos a diferença.</span></div>
         <button className="profile-button" type="button" aria-label={`Abrir perfil de ${displayName}`} onClick={onOpenProfile}>
           <Avatar name={displayName} color="green" />
-          <span className="profile-copy"><strong>{displayName}</strong><small>{user?.role || 'Membro'}</small></span>
+          <span className="profile-copy"><strong>{displayName}</strong><small><span className={`role-badge ${sessionRoleClass(user?.role)}`}><span />{sessionRoleName(user?.role)}</span></small></span>
           <Icon name="more" size={18} />
         </button>
       </div>
@@ -257,7 +269,7 @@ function Topbar({ title, onNavigate, setModal, onLogout, user }) {
         </div>
         <span className="topbar-divider" />
         <div className="popover-anchor" ref={profileRef}>
-          <button className="quick-profile" type="button" aria-expanded={profileOpen} onClick={() => { setProfileOpen((open) => !open); setNotificationsOpen(false); }}><Avatar name={displayName} color="green" small /><span><strong>{displayName}</strong><small>{user?.role || 'Membro'}</small></span><Icon name="chevronDown" size={15} /></button>
+          <button className="quick-profile" type="button" aria-expanded={profileOpen} onClick={() => { setProfileOpen((open) => !open); setNotificationsOpen(false); }}><Avatar name={displayName} color="green" small /><span><strong>{displayName}</strong><small><span className={`role-badge ${sessionRoleClass(user?.role)}`}><span />{sessionRoleName(user?.role)}</span></small></span><Icon name="chevronDown" size={15} /></button>
           {profileOpen && <div className="popover profile-popover" role="menu"><div className="profile-menu-heading"><Avatar name={displayName} color="green" /><span><strong>{displayName}</strong><small>{user?.email}</small></span></div><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'profile', title: 'Meu perfil', user }); }}>Meu perfil</button><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'settings', title: 'Configurações' }); }}>Configurações</button><button role="menuitem" type="button" onClick={onLogout}>Encerrar sessão</button></div>}
         </div>
       </div>
@@ -652,7 +664,7 @@ function ScalesPage({ setModal, onNavigate }) {
   return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="SERVIR COM ALEGRIA" title="Escalas de Voluntários" description="Organize equipes e acompanhe quem está servindo em cada encontro." action={<button className="button button-primary" type="button" onClick={() => setModal({ type: 'scale', title: 'Nova escala', members: membersLoaded ? members.filter((member) => (member.status || 'Ativo').toLowerCase() === 'ativo') : [], onSave: saveScale })}><Icon name="plus" size={17} /> Nova escala</button>} /><div className="metrics-grid scales-metrics"><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-lilac"><Icon name="users" size={18} /></span><span className="metric-trend">ESTE MÊS</span></div><span className="metric-label">Voluntários ativos</span><strong className="metric-value">{members.filter((member) => (member.status || 'Ativo').toLowerCase() === 'ativo').length}</strong><span className="metric-change">Membros disponíveis</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-green"><Icon name="check" size={18} /></span><span className="metric-trend">{sampleScales.length ? 'ATIVAS' : '0'}</span></div><span className="metric-label">Escalas cadastradas</span><strong className="metric-value">{sampleScales.length}</strong><span className="metric-change">Equipes confirmadas</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-blue"><Icon name="calendar" size={18} /></span></div><span className="metric-label">Próximo compromisso</span><strong className="metric-value metric-date-value">{sampleScales.length ? '12' : '—'} <small>OUT</small></strong><span className="metric-change">Confira o calendário</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-orange"><Icon name="heart" size={18} /></span></div><span className="metric-label">Ministérios ativos</span><strong className="metric-value">{new Set(scales.map((scale) => scale.ministry || scale.name)).size || '04'}</strong><span className="metric-change">Equipes em serviço</span></article></div><section className="panel scales-panel"><div className="panel-heading"><div><span className="eyebrow">EQUIPE EM SERVIÇO</span><h2>Próximas escalas</h2></div><button className="button button-secondary" type="button" onClick={() => onNavigate(null, '/eventos')}><Icon name="calendar" size={15} /> Ver calendário</button></div>{loading && <LoadingState />}{sampleScales.length ? <div className="scale-list">{sampleScales.map((scale, index) => { const key = scale.id || index; const expanded = expandedId === key; return <article className={`scale-row${expanded ? ' scale-expanded' : ''}`} key={key}><span className={`scale-icon scale-${scale.color || 'mint'}`}><Icon name="users" size={18} /></span><div><strong>{scale.name || scale.ministry || scale.title || 'Equipe voluntária'}</strong><span>{scale.event || scale.date || 'Culto da comunidade · 18h'}</span>{expanded && <span className="scale-detail">Voluntários: {scale.volunteer || scale.people || scale.volunteers?.map((person) => person.name || person).join(', ') || 'A confirmar'}</span>}</div><span className="scale-people">{scale.people || `${scale.volunteers?.length || 1} voluntário(s)`}</span><StatusBadge>{scale.status || 'Completa'}</StatusBadge><button className="icon-button" type="button" aria-label={`${expanded ? 'Recolher' : 'Ver'} escala ${scale.name || scale.ministry || ''}`} aria-expanded={expanded} onClick={() => setExpandedId(expanded ? null : key)}><Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={16} /></button></article>; })}</div> : <EmptyState title="Nenhuma escala planejada" />}</section></>;
 }
 
-function FinancePage({ setModal }) {
+function FinancePage({ setModal, user }) {
   const [summary, setSummary] = useState(null);
   const [remoteLoaded, setRemoteLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -751,7 +763,110 @@ function FinancePage({ setModal }) {
     link.click();
     URL.revokeObjectURL(url);
   }
-  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="GESTÃO COM TRANSPARÊNCIA" title="Financeiro" description="Acompanhe as movimentações e cuide dos recursos da comunidade." action={<div className="finance-heading-actions"><button className="button button-secondary" type="button" onClick={exportReport}><Icon name="file" size={16} /> Exportar relatório</button><button className="button button-primary" type="button" onClick={() => setModal({ type: 'transaction', title: 'Nova movimentação', onSave: saveTransaction })}><Icon name="plus" size={16} /> Nova movimentação</button></div>} /><div className="metrics-grid finance-metrics"><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-green"><Icon name="arrowUp" size={18} /></span><span className="metric-trend">{monthTitle.toLocaleUpperCase('pt-BR')}</span></div><span className="metric-label">Entradas</span><strong className="metric-value">{money(income)}</strong><span className="metric-change">Contribuições e ofertas</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-orange"><Icon name="arrowRight" size={18} /></span><span className="metric-trend">{monthTitle.toLocaleUpperCase('pt-BR')}</span></div><span className="metric-label">Saídas</span><strong className="metric-value">{money(expenses)}</strong><span className="metric-change">Despesas e ações sociais</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-blue"><Icon name="wallet" size={18} /></span></div><span className="metric-label">Saldo do mês</span><strong className="metric-value">{money(income - expenses)}</strong><span className="metric-change">Atualizado pelas movimentações</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-lilac"><Icon name="heart" size={18} /></span></div><span className="metric-label">Ações sociais</span><strong className="metric-value">{money(socialActions)}</strong><span className="metric-change">Investidos na comunidade</span></article></div><section className="panel finance-panel"><div className="finance-month-controls"><button className="icon-button" type="button" aria-label="Mês anterior" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))}><Icon name="chevronLeft" size={17} /></button><strong>{monthTitle}</strong><button className="icon-button" type="button" aria-label="Próximo mês" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))}><Icon name="chevronRight" size={17} /></button></div><div className="panel-heading"><div><span className="eyebrow">{monthTitle.toLocaleUpperCase('pt-BR')}</span><h2>Movimentações recentes</h2></div><div className="popover-anchor" ref={filterRef}><button className="button button-secondary" type="button" aria-expanded={filterOpen} onClick={() => setFilterOpen((open) => !open)}><Icon name="filter" size={15} /> Filtrar</button>{filterOpen && <div className="popover finance-filter-popover"><label className="form-label" htmlFor="finance-category">Categoria</label><select id="finance-category" className="modal-input" value={category} onChange={(event) => setCategory(event.target.value)}><option>Todas</option><option>Contribuições</option><option>Manutenção</option><option>Ação Social</option></select><label className="form-label" htmlFor="finance-from">De</label><input id="finance-from" className="modal-input" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /><label className="form-label" htmlFor="finance-to">Até</label><input id="finance-to" className="modal-input" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /><button className="button button-secondary" type="button" onClick={() => { setCategory('Todas'); setFromDate(''); setToDate(''); }}>Limpar filtros</button></div>}</div></div>{loading && <LoadingState />}{filteredTransactions.length ? <div className="transaction-list">{filteredTransactions.map((transaction, index) => { const type = transaction.type || (amountValue(transaction) < 0 ? 'out' : 'in'); return <article className="transaction-row" key={transaction.id || index}><span className={`transaction-icon transaction-${type}`}><Icon name={type === 'out' ? 'arrowRight' : 'arrowUp'} size={17} /></span><div><strong>{transaction.title || transaction.description || 'Movimentação'}</strong><span>{transaction.category || 'Geral'} <i /> {parsedDate(transaction.date || transaction.createdAt)?.toLocaleDateString('pt-BR') || transaction.date || 'Hoje'}</span></div><strong className={`transaction-amount ${type === 'out' ? 'amount-out' : ''}`}>{typeof transaction.amount === 'number' ? money(Math.abs(transaction.amount)) : transaction.amount || 'R$ 0,00'}</strong></article>; })}</div> : <EmptyState title="Nenhuma movimentação registrada" description="Tente outro mês ou altere os filtros." />}</section></>;
+  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="GESTÃO COM TRANSPARÊNCIA" title="Financeiro" description="Acompanhe as movimentações e cuide dos recursos da comunidade." action={<div className="finance-heading-actions"><button className="button button-secondary" type="button" onClick={exportReport}><Icon name="file" size={16} /> Exportar relatório</button>{user?.role === 'ADMIN' && <button className="button button-primary" type="button" onClick={() => setModal({ type: 'transaction', title: 'Nova movimentação', onSave: saveTransaction })}><Icon name="plus" size={16} /> Nova movimentação</button>}</div>} /><div className="metrics-grid finance-metrics"><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-green"><Icon name="arrowUp" size={18} /></span><span className="metric-trend">{monthTitle.toLocaleUpperCase('pt-BR')}</span></div><span className="metric-label">Entradas</span><strong className="metric-value">{money(income)}</strong><span className="metric-change">Contribuições e ofertas</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-orange"><Icon name="arrowRight" size={18} /></span><span className="metric-trend">{monthTitle.toLocaleUpperCase('pt-BR')}</span></div><span className="metric-label">Saídas</span><strong className="metric-value">{money(expenses)}</strong><span className="metric-change">Despesas e ações sociais</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-blue"><Icon name="wallet" size={18} /></span></div><span className="metric-label">Saldo do mês</span><strong className="metric-value">{money(income - expenses)}</strong><span className="metric-change">Atualizado pelas movimentações</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-lilac"><Icon name="heart" size={18} /></span></div><span className="metric-label">Ações sociais</span><strong className="metric-value">{money(socialActions)}</strong><span className="metric-change">Investidos na comunidade</span></article></div><section className="panel finance-panel"><div className="finance-month-controls"><button className="icon-button" type="button" aria-label="Mês anterior" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))}><Icon name="chevronLeft" size={17} /></button><strong>{monthTitle}</strong><button className="icon-button" type="button" aria-label="Próximo mês" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))}><Icon name="chevronRight" size={17} /></button></div><div className="panel-heading"><div><span className="eyebrow">{monthTitle.toLocaleUpperCase('pt-BR')}</span><h2>Movimentações recentes</h2></div><div className="popover-anchor" ref={filterRef}><button className="button button-secondary" type="button" aria-expanded={filterOpen} onClick={() => setFilterOpen((open) => !open)}><Icon name="filter" size={15} /> Filtrar</button>{filterOpen && <div className="popover finance-filter-popover"><label className="form-label" htmlFor="finance-category">Categoria</label><select id="finance-category" className="modal-input" value={category} onChange={(event) => setCategory(event.target.value)}><option>Todas</option><option>Contribuições</option><option>Manutenção</option><option>Ação Social</option></select><label className="form-label" htmlFor="finance-from">De</label><input id="finance-from" className="modal-input" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /><label className="form-label" htmlFor="finance-to">Até</label><input id="finance-to" className="modal-input" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /><button className="button button-secondary" type="button" onClick={() => { setCategory('Todas'); setFromDate(''); setToDate(''); }}>Limpar filtros</button></div>}</div></div>{loading && <LoadingState />}{filteredTransactions.length ? <div className="transaction-list">{filteredTransactions.map((transaction, index) => { const type = transaction.type || (amountValue(transaction) < 0 ? 'out' : 'in'); return <article className="transaction-row" key={transaction.id || index}><span className={`transaction-icon transaction-${type}`}><Icon name={type === 'out' ? 'arrowRight' : 'arrowUp'} size={17} /></span><div><strong>{transaction.title || transaction.description || 'Movimentação'}</strong><span>{transaction.category || 'Geral'} <i /> {parsedDate(transaction.date || transaction.createdAt)?.toLocaleDateString('pt-BR') || transaction.date || 'Hoje'}</span></div><strong className={`transaction-amount ${type === 'out' ? 'amount-out' : ''}`}>{typeof transaction.amount === 'number' ? money(Math.abs(transaction.amount)) : transaction.amount || 'R$ 0,00'}</strong></article>; })}</div> : <EmptyState title="Nenhuma movimentação registrada" description="Tente outro mês ou altere os filtros." />}</section></>;
+}
+
+function AdminUsersPage({ user, onCurrentUserUpdate }) {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [savingId, setSavingId] = useState(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    getAdminUsers()
+      .then((result) => {
+        if (active) setUsers(normaliseList(result));
+      })
+      .catch((cause) => {
+        if (active) setError(cause.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const adminCount = users.filter((account) => account.role === 'ADMIN').length;
+
+  async function changeRole(account, role) {
+    setSavingId(account.id);
+    setError('');
+    setMessage('');
+    try {
+      const updated = await updateUserRole(account.id, role);
+      setUsers((current) => current.map((item) => item.id === updated.id ? updated : item));
+      if (updated.id === user.id) onCurrentUserUpdate(updated);
+      setMessage(`Perfil de ${updated.nome || updated.email} atualizado.`);
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  return (
+    <>
+      <SectionHeading
+        eyebrow="ADMINISTRAÇÃO"
+        title="Usuários & Permissões"
+        description="Gerencie quem tem acesso de administrador. Somente contas verificadas podem receber esse perfil."
+      />
+      {error && <p className="admin-users-message admin-users-error" role="alert">{error}</p>}
+      {message && <p className="admin-users-message admin-users-success" role="status">{message}</p>}
+      <section className="panel admin-users-panel">
+        <div className="panel-heading admin-users-heading">
+          <div><span className="eyebrow">CONTAS CADASTRADAS</span><h2>Usuários e líderes</h2></div>
+          <span className="admin-count">{adminCount} administrador{adminCount === 1 ? '' : 'es'}</span>
+        </div>
+        {loading && <LoadingState label="Carregando usuários..." />}
+        {!loading && users.length === 0 && <EmptyState title="Nenhum usuário cadastrado" />}
+        {!loading && users.length > 0 && (
+          <div className="table-scroll">
+            <table className="admin-users-table">
+              <thead>
+                <tr><th>Nome e e-mail</th><th>Verificação</th><th>Perfil</th><th>Ação</th></tr>
+              </thead>
+              <tbody>
+                {users.map((account) => {
+                  const isAdmin = account.role === 'ADMIN';
+                  const isLastAdmin = isAdmin && adminCount <= 1;
+                  const waitingForVerification = !isAdmin && !account.emailVerificado;
+                  const disabled = savingId !== null || isLastAdmin || waitingForVerification;
+                  const label = savingId === account.id
+                    ? 'Salvando...'
+                    : isLastAdmin
+                      ? 'Último administrador'
+                      : waitingForVerification
+                        ? 'Aguardando verificação'
+                        : isAdmin
+                          ? 'Remover Admin'
+                          : 'Tornar Admin';
+                  return (
+                    <tr key={account.id}>
+                      <td><div className="admin-user-identity"><strong>{account.nome || 'Sem nome'}</strong><span>{account.email}</span></div></td>
+                      <td><StatusBadge tone={account.emailVerificado ? 'green' : 'gray'}>{account.emailVerificado ? 'Verificado' : 'Pendente'}</StatusBadge></td>
+                      <td><span className={`role-badge ${isAdmin ? 'role-admin' : 'role-member'}`}><span />{isAdmin ? 'ADMIN' : 'Membro'}</span></td>
+                      <td>
+                        <button
+                          className={`button ${isAdmin ? 'button-secondary' : 'button-primary'} admin-role-action`}
+                          type="button"
+                          disabled={disabled}
+                          title={isLastAdmin ? 'O sistema precisa manter ao menos um administrador.' : undefined}
+                          onClick={() => changeRole(account, isAdmin ? 'Membro' : 'ADMIN')}
+                        >{label}</button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
 }
 
 function CreateModal({ modal, onClose }) {
@@ -1087,6 +1202,12 @@ function App() {
     window.addEventListener('popstate', updatePath);
     return () => window.removeEventListener('popstate', updatePath);
   }, []);
+  useEffect(() => {
+    if (!authLoading && user?.role !== 'ADMIN' && path === '/usuarios-permissoes') {
+      window.history.replaceState({}, '', '/');
+      setPath('/');
+    }
+  }, [authLoading, path, user?.role]);
   function navigate(event, href) {
     if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) return;
     if (event) event.preventDefault();
@@ -1109,6 +1230,9 @@ function App() {
     setAuthNotice('');
     navigate(null, '/');
   }
+  function handleCurrentUserUpdate(updatedUser) {
+    setUser((current) => current?.id === updatedUser.id ? { ...current, ...updatedUser } : current);
+  }
   function openProfile() {
     setModal({ type: 'profile', title: 'Meu perfil', user });
   }
@@ -1118,7 +1242,31 @@ function App() {
   }
   const title = routeTitles[path] || routeTitles['/'];
   const activePath = path === '/triagem-social' ? '/triagem' : path;
-  return <div className="app-shell"><Sidebar activePath={routeTitles[activePath] ? activePath : '/'} onNavigate={navigate} onOpenProfile={openProfile} user={user} /><main className="main-area"><Topbar title={title} onNavigate={navigate} setModal={setModal} onLogout={logout} user={user} /><div className="page-content">{path === '/' ? <DashboardPage setModal={setModal} user={user} /> : path === '/membros' ? <MembersPage setModal={setModal} /> : path === '/triagem' || path === '/triagem-social' ? <TriagePage setModal={setModal} /> : path === '/empregabilidade' ? <EmploymentPage setModal={setModal} /> : path === '/eventos' ? <EventsPage setModal={setModal} /> : path === '/escalas' ? <ScalesPage setModal={setModal} onNavigate={navigate} /> : path === '/financeiro' ? <FinancePage setModal={setModal} /> : <DashboardPage setModal={setModal} user={user} />}<footer className="page-footer"><span>© 2026 IEQ Cachoeira</span><span>Feito com <span className="footer-heart">♥</span> para servir melhor.</span></footer></div></main><CreateModal modal={modal} onClose={() => setModal(null)} /></div>;
+  let pageContent;
+  if (path === '/') pageContent = <DashboardPage setModal={setModal} user={user} />;
+  else if (path === '/membros') pageContent = <MembersPage setModal={setModal} />;
+  else if (path === '/triagem' || path === '/triagem-social') pageContent = <TriagePage setModal={setModal} />;
+  else if (path === '/empregabilidade') pageContent = <EmploymentPage setModal={setModal} />;
+  else if (path === '/eventos') pageContent = <EventsPage setModal={setModal} />;
+  else if (path === '/escalas') pageContent = <ScalesPage setModal={setModal} onNavigate={navigate} />;
+  else if (path === '/financeiro') pageContent = <FinancePage setModal={setModal} user={user} />;
+  else if (path === '/usuarios-permissoes' && user?.role === 'ADMIN') {
+    pageContent = <AdminUsersPage user={user} onCurrentUserUpdate={handleCurrentUserUpdate} />;
+  } else pageContent = <DashboardPage setModal={setModal} user={user} />;
+
+  return (
+    <div className="app-shell">
+      <Sidebar activePath={routeTitles[activePath] ? activePath : '/'} onNavigate={navigate} onOpenProfile={openProfile} user={user} />
+      <main className="main-area">
+        <Topbar title={title} onNavigate={navigate} setModal={setModal} onLogout={logout} user={user} />
+        <div className="page-content">
+          {pageContent}
+          <footer className="page-footer"><span>© 2026 IEQ Cachoeira</span><span>Feito com <span className="footer-heart">♥</span> para servir melhor.</span></footer>
+        </div>
+      </main>
+      <CreateModal modal={modal} onClose={() => setModal(null)} />
+    </div>
+  );
 }
 
 export default App;
