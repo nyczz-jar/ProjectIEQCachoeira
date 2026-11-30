@@ -18,7 +18,9 @@ import {
   getScales,
   getSocialCases,
   login,
+  resendVerification,
   register,
+  verifyEmail,
   updateMember,
   updateSocialCase,
   AUTH_TOKEN_KEY,
@@ -853,7 +855,7 @@ function CreateModal({ modal, onClose }) {
   );
 }
 
-function LoginPage({ onAuthenticated, notice = '' }) {
+function LoginPage({ onAuthenticated, notice = '', emailVerification }) {
   const [mode, setMode] = useState('login');
   const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
@@ -862,12 +864,19 @@ function LoginPage({ onAuthenticated, notice = '' }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [pendingEmail, setPendingEmail] = useState('');
+  const [pendingMessage, setPendingMessage] = useState('');
+  const [unverifiedEmail, setUnverifiedEmail] = useState('');
+  const [resending, setResending] = useState(false);
+  const [resendMessage, setResendMessage] = useState('');
+  const [resendError, setResendError] = useState('');
   const isRegistering = mode === 'register';
 
   async function submit(event) {
     event.preventDefault();
     setError('');
     setSuccess('');
+    setUnverifiedEmail('');
     if (password.length < 8) {
       setError('A senha deve ter pelo menos 8 caracteres.');
       return;
@@ -880,11 +889,12 @@ function LoginPage({ onAuthenticated, notice = '' }) {
     setLoading(true);
     try {
       if (isRegistering) {
-        await register({ nome: nome.trim() || undefined, email: email.trim(), password });
+        const result = await register({ nome: nome.trim() || undefined, email: email.trim(), password });
         setPassword('');
         setConfirmation('');
-        setMode('login');
-        setSuccess('Cadastro concluído. Entre com seu e-mail e senha.');
+        setPendingEmail(result.email || email.trim());
+        setPendingMessage(result.message || 'Cadastro realizado! Enviamos um link de confirmação para o seu e-mail.');
+        setMode('pending');
       } else {
         const session = await login({ identifier: email.trim(), password });
         window.localStorage.setItem(AUTH_TOKEN_KEY, session.token);
@@ -892,11 +902,50 @@ function LoginPage({ onAuthenticated, notice = '' }) {
       }
     } catch (cause) {
       setError(cause.message);
+      if (cause.code === 'EMAIL_NOT_VERIFIED') setUnverifiedEmail(cause.email || email.trim());
     } finally {
       setPassword('');
       setConfirmation('');
       setLoading(false);
     }
+  }
+
+  async function resendConfirmation(targetEmail) {
+    const normalizedEmail = targetEmail.trim();
+    setResendMessage('');
+    setResendError('');
+    if (!normalizedEmail) {
+      setResendError('Informe seu e-mail para solicitar uma nova confirmação.');
+      return;
+    }
+
+    setResending(true);
+    try {
+      const result = await resendVerification(normalizedEmail);
+      setResendMessage(result.message);
+    } catch (cause) {
+      setResendError(cause.message);
+    } finally {
+      setResending(false);
+    }
+  }
+
+  if (mode === 'pending') {
+    return (
+      <section className="panel login-panel">
+        <span className="brand-symbol"><span>IEQ</span><i /></span>
+        <h1>Verifique seu e-mail</h1>
+        <p>{pendingMessage} <strong>{pendingEmail}</strong>. Confirme seu endereço antes de entrar.</p>
+        {resendMessage && <p className="auth-success" role="status">{resendMessage}</p>}
+        {resendError && <p className="auth-error" role="alert">{resendError}</p>}
+        <button className="button button-primary auth-submit" type="button" disabled={resending} onClick={() => resendConfirmation(pendingEmail)}>
+          {resending ? 'Enviando...' : 'Reenviar e-mail de confirmação'}
+        </button>
+        <button className="auth-switch" type="button" onClick={() => { setMode('login'); setResendMessage(''); setResendError(''); }}>
+          Voltar para o Login
+        </button>
+      </section>
+    );
   }
 
   return (
@@ -906,6 +955,9 @@ function LoginPage({ onAuthenticated, notice = '' }) {
       <p>{isRegistering ? 'Cadastre-se para acessar a comunidade IEQ Cachoeira.' : 'Acesse sua conta para continuar.'}</p>
       {notice && <p className="auth-notice" role="status">{notice}</p>}
       {success && <p className="auth-success" role="status">{success}</p>}
+      {emailVerification?.status === 'loading' && <p className="auth-notice" role="status">Confirmando seu e-mail...</p>}
+      {emailVerification?.status === 'success' && <p className="auth-success" role="status">{emailVerification.message}</p>}
+      {emailVerification?.status === 'error' && <p className="auth-error" role="alert">{emailVerification.message}</p>}
       <form className="auth-form" onSubmit={submit}>
         {isRegistering && <>
           <label className="form-label" htmlFor="auth-name">Nome (opcional)</label>
@@ -921,6 +973,10 @@ function LoginPage({ onAuthenticated, notice = '' }) {
           <input id="auth-confirmation" className="modal-input" type="password" required minLength={8} autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />
         </>}
         {error && <p className="auth-error" role="alert">{error}</p>}
+        {unverifiedEmail && <button className="auth-resend" type="button" disabled={resending} onClick={() => resendConfirmation(unverifiedEmail)}>{resending ? 'Enviando...' : 'Reenviar e-mail de confirmação'}</button>}
+        {emailVerification?.status === 'error' && <button className="auth-resend" type="button" disabled={resending} onClick={() => resendConfirmation(email)}>{resending ? 'Enviando...' : 'Solicitar novo link de confirmação'}</button>}
+        {resendMessage && <p className="auth-success" role="status">{resendMessage}</p>}
+        {resendError && <p className="auth-error" role="alert">{resendError}</p>}
         <button className="button button-primary auth-submit" type="submit" disabled={loading}>
           {loading ? <><span className="spinner spinner-light" /> Aguarde...</> : isRegistering ? 'Cadastrar-se' : 'Entrar'}
         </button>
@@ -938,6 +994,16 @@ function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authNotice, setAuthNotice] = useState('');
+  const verificationRequest = useRef(null);
+  const [verificationToken] = useState(() => {
+    const url = new URL(window.location.href);
+    return url.searchParams.get('verifyToken')
+      || (url.pathname === '/confirmar-email' ? url.searchParams.get('token') : null);
+  });
+  const [emailVerification, setEmailVerification] = useState(() => ({
+    status: verificationToken ? 'loading' : 'idle',
+    message: '',
+  }));
 
   useEffect(() => {
     let active = true;
@@ -971,6 +1037,36 @@ function App() {
 
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!verificationToken) return undefined;
+    let active = true;
+    if (!verificationRequest.current) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('verifyToken');
+      if (url.pathname === '/confirmar-email') {
+        url.searchParams.delete('token');
+      }
+      url.pathname = '/login';
+      setPath('/login');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      verificationRequest.current = verifyEmail(verificationToken);
+    }
+
+    verificationRequest.current
+      .then((result) => {
+        if (active) setEmailVerification({ status: 'success', message: result.message });
+      })
+      .catch((cause) => {
+        if (active) setEmailVerification({
+          status: 'error',
+          message: cause.message,
+          code: cause.code,
+        });
+      });
+
+    return () => { active = false; };
+  }, [verificationToken]);
 
   useEffect(() => {
     function handleUnauthorized() {
@@ -1018,7 +1114,7 @@ function App() {
   }
   if (authLoading) return <div className="auth-loading"><LoadingState label="Validando sessão..." /></div>;
   if (!user || path === '/login' || path === '/cadastro') {
-    return <main className="auth-shell"><LoginPage onAuthenticated={handleAuthenticated} notice={authNotice} /></main>;
+    return <main className="auth-shell"><LoginPage onAuthenticated={handleAuthenticated} notice={authNotice} emailVerification={emailVerification} /></main>;
   }
   const title = routeTitles[path] || routeTitles['/'];
   const activePath = path === '/triagem-social' ? '/triagem' : path;

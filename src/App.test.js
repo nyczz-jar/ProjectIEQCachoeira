@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import App from './App';
 import { AUTH_TOKEN_KEY } from './services/api';
 
@@ -21,8 +22,8 @@ function mockAuthenticatedFetch(implementation) {
   });
 }
 
-async function renderApp() {
-  render(<App />);
+async function renderApp({ strictMode = false } = {}) {
+  render(strictMode ? <StrictMode><App /></StrictMode> : <App />);
   await waitFor(() => expect(screen.queryByText('Validando sessão...')).not.toBeInTheDocument());
 }
 
@@ -118,9 +119,17 @@ test('profile menu clears auth tokens and sends the user to the login route', as
 
 test('register form enforces confirmation and submits new accounts to the API', async () => {
   window.history.replaceState({}, '', '/login');
+  window.localStorage.removeItem(AUTH_TOKEN_KEY);
   mockAuthenticatedFetch((url, options = {}) => {
     if (new URL(url).pathname === '/auth/register' && options.method === 'POST') {
-      return Promise.resolve(jsonResponse({ id: 'user-2', email: 'new@example.com' }, 201));
+      return Promise.resolve(jsonResponse({
+        message: 'Cadastro realizado! Enviamos um link de confirmação para o seu e-mail.',
+        requiresEmailVerification: true,
+        email: 'new@example.com',
+      }, 201));
+    }
+    if (new URL(url).pathname === '/auth/resend-verification') {
+      return Promise.resolve(jsonResponse({ message: 'Se o e-mail estiver pendente de confirmação, um novo link foi enviado.' }));
     }
     return Promise.reject(new Error(`Unexpected request: ${url}`));
   });
@@ -133,14 +142,21 @@ test('register form enforces confirmation and submits new accounts to the API', 
   fireEvent.change(screen.getByLabelText(/confirme a senha/i), { target: { value: 'senha-segura-1' } });
   fireEvent.click(screen.getByRole('button', { name: 'Cadastrar-se' }));
 
-  expect(await screen.findByText(/cadastro concluído/i)).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: /verifique seu e-mail/i })).toBeInTheDocument();
+  expect(screen.getByText('new@example.com')).toBeInTheDocument();
   const request = global.fetch.mock.calls.find(([url]) => new URL(url).pathname === '/auth/register');
   expect(JSON.parse(request[1].body)).toEqual({
     nome: 'Novo usuário',
     email: 'new@example.com',
     password: 'senha-segura-1',
   });
-  expect(window.localStorage.getItem(AUTH_TOKEN_KEY)).toBe('test-token');
+  expect(window.localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /reenviar e-mail de confirmação/i }));
+  expect(await screen.findByText(/se o e-mail estiver pendente/i)).toBeInTheDocument();
+  const resendRequest = global.fetch.mock.calls.find(([url]) => new URL(url).pathname === '/auth/resend-verification');
+  expect(JSON.parse(resendRequest[1].body)).toEqual({ email: 'new@example.com' });
+  fireEvent.click(screen.getByRole('button', { name: /voltar para o login/i }));
+  expect(screen.getByRole('heading', { name: /^entrar$/i })).toBeInTheDocument();
 });
 
 test('login stores only the returned access token and opens the authenticated application', async () => {
@@ -179,6 +195,77 @@ test('invalid login displays the API error and clears a stale session token', as
 
   expect(await screen.findByRole('alert')).toHaveTextContent('E-mail ou senha inválidos.');
   expect(window.localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+});
+
+test('verification link is submitted automatically and shows a login-ready success state', async () => {
+  window.history.replaceState({}, '', '/?verifyToken=verification-token');
+  mockAuthenticatedFetch((url, options = {}) => {
+    if (new URL(url).pathname === '/auth/verify-email') {
+      return Promise.resolve(jsonResponse({ message: 'E-mail confirmado com sucesso! Agora você já pode entrar na plataforma.' }));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+
+  await renderApp({ strictMode: true });
+  expect(await screen.findByText(/e-mail confirmado com sucesso/i)).toBeInTheDocument();
+  expect(window.location.search).toBe('');
+  const request = global.fetch.mock.calls.find(([url]) => new URL(url).pathname === '/auth/verify-email');
+  expect(global.fetch.mock.calls.filter(([url]) => new URL(url).pathname === '/auth/verify-email')).toHaveLength(1);
+  expect(JSON.parse(request[1].body)).toEqual({ token: 'verification-token' });
+  expect(screen.getByRole('button', { name: 'Entrar' })).toBeInTheDocument();
+});
+
+test('expired verification link offers a resend action using the entered email', async () => {
+  window.history.replaceState({}, '', '/?verifyToken=expired-token');
+  mockAuthenticatedFetch((url) => {
+    const path = new URL(url).pathname;
+    if (path === '/auth/verify-email') {
+      return Promise.resolve(jsonResponse({
+        error: 'Este link de confirmação expirou. Solicite um novo e-mail.',
+        code: 'EXPIRED',
+      }, 410));
+    }
+    if (path === '/auth/resend-verification') {
+      return Promise.resolve(jsonResponse({ message: 'Se o e-mail estiver pendente de confirmação, um novo link foi enviado.' }));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${path}`));
+  });
+
+  await renderApp();
+  expect(await screen.findByRole('alert')).toHaveTextContent(/link de confirmação expirou/i);
+  fireEvent.change(screen.getByLabelText(/e-mail \/ usuário/i), { target: { value: 'pending@example.com' } });
+  fireEvent.click(screen.getByRole('button', { name: /solicitar novo link de confirmação/i }));
+  expect(await screen.findByText(/se o e-mail estiver pendente/i)).toBeInTheDocument();
+  const request = global.fetch.mock.calls.find(([url]) => new URL(url).pathname === '/auth/resend-verification');
+  expect(JSON.parse(request[1].body)).toEqual({ email: 'pending@example.com' });
+});
+
+test('unverified login offers the resend action for the account email', async () => {
+  window.history.replaceState({}, '', '/login');
+  mockAuthenticatedFetch((url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === '/auth/login') {
+      return Promise.resolve(jsonResponse({
+        error: 'Confirme seu e-mail antes de acessar o sistema.',
+        code: 'EMAIL_NOT_VERIFIED',
+        email: 'pending@example.com',
+      }, 403));
+    }
+    if (path === '/auth/resend-verification') {
+      return Promise.resolve(jsonResponse({ message: 'Se o e-mail estiver pendente de confirmação, um novo link foi enviado.' }));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${path}`));
+  });
+
+  await renderApp();
+  fireEvent.change(screen.getByLabelText(/e-mail \/ usuário/i), { target: { value: 'pending@example.com' } });
+  fireEvent.change(screen.getByLabelText(/^senha$/i), { target: { value: 'senha-segura-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/confirme seu e-mail antes/i);
+  fireEvent.click(screen.getByRole('button', { name: /reenviar e-mail de confirmação/i }));
+  expect(await screen.findByText(/se o e-mail estiver pendente/i)).toBeInTheDocument();
+  const request = global.fetch.mock.calls.find(([url]) => new URL(url).pathname === '/auth/resend-verification');
+  expect(JSON.parse(request[1].body)).toEqual({ email: 'pending@example.com' });
 });
 
 test('member creation form requires LGPD consent and includes member data fields', async () => {

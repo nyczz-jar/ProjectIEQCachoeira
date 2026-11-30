@@ -3020,6 +3020,25 @@
   margin-top: 9px;
 }
 
+.auth-resend {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid #dce8dd;
+  border-radius: 7px;
+  background: #f7faf7;
+  color: var(--green);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth-resend:disabled {
+  cursor: wait;
+  opacity: .7;
+}
+
 .auth-error,
 .login-panel .auth-error {
   margin: 3px 0;

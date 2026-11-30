@@ -51,6 +51,8 @@ async function request(path, options = {}) {
     const message = body?.message || body?.error;
     const error = new Error(message ? `${message} (HTTP ${response.status})` : `A rota ${path} respondeu com HTTP ${response.status}.`);
     error.status = response.status;
+    error.code = body?.code;
+    error.email = body?.email;
     throw error;
   }
 
@@ -70,6 +72,8 @@ function post(path, payload) {
 export const register = (payload) => post('/auth/register', payload);
 export const login = (payload) => post('/auth/login', payload);
 export const getCurrentUser = () => get('/auth/me');
+export const verifyEmail = (token) => post('/auth/verify-email', { token });
+export const resendVerification = (email) => post('/auth/resend-verification', { email });
 export const getMembers = () => get('/members');
 export const createMember = (payload) => post('/members', payload);
 export const updateMember = (id, payload) => request(`/members/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) });
