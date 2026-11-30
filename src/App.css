@@ -2942,10 +2942,12 @@
 
 .login-panel {
   display: grid;
+  width: 100%;
   justify-items: stretch;
-  max-width: 440px;
+  max-width: 500px;
+  box-sizing: border-box;
   margin: 0 auto;
-  padding: 36px;
+  padding: 40px 44px;
   text-align: left;
 }
 
@@ -2996,11 +2998,24 @@
   margin: 4px 0 0;
 }
 
+.auth-form .modal-input {
+  width: 100%;
+  height: 46px;
+  min-height: 46px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
 .auth-form .form-hint {
   margin: -5px 0 0;
 }
 
 .auth-submit {
+  width: 100%;
+  height: 46px;
+  min-height: 46px;
   justify-content: center;
   margin-top: 9px;
 }
@@ -3028,7 +3043,9 @@
 
 .auth-switch {
   display: block;
-  margin: 17px auto 0;
+  width: 100%;
+  min-height: 44px;
+  margin: 12px auto 0;
   border: 0;
   background: transparent;
   color: var(--green);
@@ -3039,6 +3056,10 @@
 }
 
 @media (max-width: 640px) {
+  .auth-shell {
+    padding: 16px;
+  }
+
   .connection-notice {
     flex-wrap: wrap;
   }
@@ -3052,7 +3073,8 @@
   }
 
   .login-panel {
-    padding: 26px 20px;
+    max-width: 500px;
+    padding: 28px 24px;
   }
 
   .profile-button {
