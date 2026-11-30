@@ -1,21 +1,47 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
+import { AUTH_TOKEN_KEY } from './services/api';
 
 const originalFetch = global.fetch;
+const authenticatedUser = { id: 'user-1', nome: 'Usuário Teste', email: 'user@example.com', role: 'ADMIN' };
+
+function jsonResponse(body, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => 'application/json' },
+    json: async () => body,
+  };
+}
+
+function mockAuthenticatedFetch(implementation) {
+  global.fetch = jest.fn((url, options = {}) => {
+    if (new URL(url).pathname === '/auth/me') return Promise.resolve(jsonResponse(authenticatedUser));
+    return implementation(url, options);
+  });
+}
+
+async function renderApp() {
+  render(<App />);
+  await waitFor(() => expect(screen.queryByText('Validando sessão...')).not.toBeInTheDocument());
+}
 
 beforeEach(() => {
   window.history.replaceState({}, '', '/');
-  global.fetch = jest.fn().mockRejectedValue(new Error('API indisponível durante o teste'));
+  window.localStorage.clear();
+  window.localStorage.setItem(AUTH_TOKEN_KEY, 'test-token');
+  mockAuthenticatedFetch(() => Promise.reject(new Error('API indisponível durante o teste')));
 });
 
 afterEach(() => {
+  window.localStorage.clear();
   global.fetch = originalFetch;
 });
 
 test('renders the IEQ Cachoeira dashboard and fixed navigation', async () => {
-  render(<App />);
+  await renderApp();
   expect(screen.getByText('IEQ Cachoeira')).toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: /olá, pastor carlos/i })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: /olá, usuário teste/i })).toBeInTheDocument();
   expect(screen.getByRole('navigation', { name: /navegação principal/i })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: /triagem social/i })).toHaveAttribute('href', '/triagem');
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
@@ -23,7 +49,7 @@ test('renders the IEQ Cachoeira dashboard and fixed navigation', async () => {
 
 test('dashboard renders metrics and activity from the summary API', async () => {
   const future = new Date(Date.now() + 86400000).toISOString();
-  global.fetch.mockImplementation((url) => {
+  mockAuthenticatedFetch((url) => {
     if (new URL(url).pathname !== '/dashboard/summary') {
       return Promise.reject(new Error(`Unexpected request: ${url}`));
     }
@@ -39,7 +65,7 @@ test('dashboard renders metrics and activity from the summary API', async () => 
     });
   });
 
-  render(<App />);
+  await renderApp();
   expect(await screen.findByText('37')).toBeInTheDocument();
   expect(screen.getByText('Culto desta semana')).toBeInTheDocument();
   expect(screen.getByText('Novo cadastro real')).toBeInTheDocument();
@@ -47,14 +73,14 @@ test('dashboard renders metrics and activity from the summary API', async () => 
 });
 
 test('navigates to members without reloading the application', async () => {
-  render(<App />);
+  await renderApp();
   fireEvent.click(screen.getByRole('link', { name: /membros/i }));
   expect(screen.getByRole('heading', { name: /membros da comunidade/i })).toBeInTheDocument();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
 });
 
 test('shows the confidentiality notice on social triage', async () => {
-  render(<App />);
+  await renderApp();
   fireEvent.click(screen.getByRole('link', { name: /triagem social/i }));
   expect(screen.getByRole('heading', { name: /triagem social/i })).toBeInTheDocument();
   expect(screen.getByText(/confidencialidade e lgpd/i)).toBeInTheDocument();
@@ -62,7 +88,7 @@ test('shows the confidentiality notice on social triage', async () => {
 });
 
 test('switches between courses and job listings', async () => {
-  render(<App />);
+  await renderApp();
   fireEvent.click(screen.getByRole('link', { name: /empregabilidade/i }));
   expect(screen.getByRole('heading', { name: /empregabilidade e cursos/i })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', { name: /vagas de emprego/i }));
@@ -71,7 +97,7 @@ test('switches between courses and job listings', async () => {
 });
 
 test('opens a notification and navigates to its related page', async () => {
-  render(<App />);
+  await renderApp();
   fireEvent.click(screen.getByRole('button', { name: /notificações, 2 não lidas/i }));
   fireEvent.click(screen.getByRole('button', { name: /triagens sociais pendentes/i }));
   expect(screen.getByRole('heading', { name: /triagem social/i })).toBeInTheDocument();
@@ -81,17 +107,82 @@ test('opens a notification and navigates to its related page', async () => {
 
 test('profile menu clears auth tokens and sends the user to the login route', async () => {
   window.localStorage.setItem('auth-token', 'test-token');
-  render(<App />);
+  await renderApp();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
-  fireEvent.click(screen.getByRole('button', { name: /pr\. carlos administrador/i }));
+  fireEvent.click(screen.getByRole('button', { name: /usuário teste admin/i }));
   fireEvent.click(screen.getByRole('menuitem', { name: /encerrar sessão/i }));
   expect(window.localStorage.getItem('auth-token')).toBeNull();
-  expect(screen.getByRole('heading', { name: /sessão encerrada/i })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: /^entrar$/i })).toBeInTheDocument();
   window.localStorage.clear();
 });
 
+test('register form enforces confirmation and submits new accounts to the API', async () => {
+  window.history.replaceState({}, '', '/login');
+  mockAuthenticatedFetch((url, options = {}) => {
+    if (new URL(url).pathname === '/auth/register' && options.method === 'POST') {
+      return Promise.resolve(jsonResponse({ id: 'user-2', email: 'new@example.com' }, 201));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+
+  await renderApp();
+  fireEvent.click(screen.getByRole('button', { name: 'Cadastrar-se' }));
+  fireEvent.change(screen.getByLabelText(/nome \(opcional\)/i), { target: { value: 'Novo usuário' } });
+  fireEvent.change(screen.getByLabelText(/e-mail \/ usuário/i), { target: { value: 'new@example.com' } });
+  fireEvent.change(screen.getByLabelText(/^senha$/i), { target: { value: 'senha-segura-1' } });
+  fireEvent.change(screen.getByLabelText(/confirme a senha/i), { target: { value: 'senha-segura-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Cadastrar-se' }));
+
+  expect(await screen.findByText(/cadastro concluído/i)).toBeInTheDocument();
+  const request = global.fetch.mock.calls.find(([url]) => new URL(url).pathname === '/auth/register');
+  expect(JSON.parse(request[1].body)).toEqual({
+    nome: 'Novo usuário',
+    email: 'new@example.com',
+    password: 'senha-segura-1',
+  });
+  expect(window.localStorage.getItem(AUTH_TOKEN_KEY)).toBe('test-token');
+});
+
+test('login stores only the returned access token and opens the authenticated application', async () => {
+  window.history.replaceState({}, '', '/login');
+  mockAuthenticatedFetch((url, options = {}) => {
+    if (new URL(url).pathname === '/auth/login') {
+      return Promise.resolve(jsonResponse({ token: 'signed-session-token', user: authenticatedUser }));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+
+  await renderApp();
+  fireEvent.change(screen.getByLabelText(/e-mail \/ usuário/i), { target: { value: 'user@example.com' } });
+  fireEvent.change(screen.getByLabelText(/^senha$/i), { target: { value: 'senha-segura-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+  expect(await screen.findByRole('heading', { name: /olá, usuário teste/i })).toBeInTheDocument();
+  expect(window.localStorage.getItem(AUTH_TOKEN_KEY)).toBe('signed-session-token');
+  const request = global.fetch.mock.calls.find(([url]) => new URL(url).pathname === '/auth/login');
+  expect(request[1].headers.Authorization).toBe('Bearer test-token');
+});
+
+test('invalid login displays the API error and clears a stale session token', async () => {
+  window.history.replaceState({}, '', '/login');
+  mockAuthenticatedFetch((url) => {
+    if (new URL(url).pathname === '/auth/login') {
+      return Promise.resolve(jsonResponse({ error: 'E-mail ou senha inválidos.' }, 401));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+
+  await renderApp();
+  fireEvent.change(screen.getByLabelText(/e-mail \/ usuário/i), { target: { value: 'user@example.com' } });
+  fireEvent.change(screen.getByLabelText(/^senha$/i), { target: { value: 'senha-invalida' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('E-mail ou senha inválidos.');
+  expect(window.localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+});
+
 test('member creation form requires LGPD consent and includes member data fields', async () => {
-  render(<App />);
+  await renderApp();
   fireEvent.click(screen.getByRole('link', { name: /membros/i }));
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
   fireEvent.click(screen.getByRole('button', { name: /novo membro/i }));
@@ -102,7 +193,7 @@ test('member creation form requires LGPD consent and includes member data fields
 });
 
 test('finance month navigation and category filter update the displayed transactions', async () => {
-  render(<App />);
+  await renderApp();
   fireEvent.click(screen.getByRole('link', { name: /financeiro/i }));
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
   expect(screen.getByText('Oferta de domingo')).toBeInTheDocument();
@@ -116,7 +207,7 @@ test('finance month navigation and category filter update the displayed transact
 });
 
 test('finance form persists a transaction through the API', async () => {
-  global.fetch.mockImplementation((url, options = {}) => {
+  mockAuthenticatedFetch((url, options = {}) => {
     if (String(url).includes('/finance/summary')) {
       return Promise.resolve({
         ok: true,
@@ -136,7 +227,7 @@ test('finance form persists a transaction through the API', async () => {
     return Promise.reject(new Error('API indisponível durante o teste'));
   });
 
-  render(<App />);
+  await renderApp();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
   fireEvent.click(screen.getByRole('link', { name: /financeiro/i }));
   await screen.findByRole('button', { name: /nova movimentação/i });
@@ -159,7 +250,7 @@ test('finance form persists a transaction through the API', async () => {
 test('social triage form creates a member-linked case and persists status changes', async () => {
   const member = { id: 'member-uuid-1', name: 'Ana Oliveira', email: 'ana@example.com', role: 'Voluntário' };
   const socialCase = { id: 8, memberId: member.id, name: member.name, demand: 'Apoio alimentar', status: 'Pendente' };
-  global.fetch.mockImplementation((url, options = {}) => {
+  mockAuthenticatedFetch((url, options = {}) => {
     const path = new URL(url).pathname;
     if (path === '/events' || path === '/activities') return Promise.reject(new Error('API indisponível durante o teste'));
     if (path === '/social-triage' && options.method === 'POST') {
@@ -193,7 +284,7 @@ test('social triage form creates a member-linked case and persists status change
     return Promise.reject(new Error(`Unexpected request: ${path}`));
   });
 
-  render(<App />);
+  await renderApp();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
   fireEvent.click(screen.getByRole('link', { name: /triagem social/i }));
   await screen.findByText('Apoio alimentar');
@@ -222,7 +313,7 @@ test('social triage form creates a member-linked case and persists status change
 });
 
 test('course form posts dates and reports pending moderation', async () => {
-  global.fetch.mockImplementation((url, options = {}) => {
+  mockAuthenticatedFetch((url, options = {}) => {
     const path = new URL(url).pathname;
     if (path === '/events' || path === '/activities') return Promise.reject(new Error('API indisponível durante o teste'));
     if (path === '/courses' && options.method === 'POST') {
@@ -242,7 +333,7 @@ test('course form posts dates and reports pending moderation', async () => {
     return Promise.reject(new Error(`Unexpected request: ${path}`));
   });
 
-  render(<App />);
+  await renderApp();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
   fireEvent.click(screen.getByRole('link', { name: /empregabilidade/i }));
   await screen.findByRole('button', { name: /novo curso/i });
@@ -266,7 +357,7 @@ test('course form posts dates and reports pending moderation', async () => {
 });
 
 test('job form requires requirements and posts them for pending moderation', async () => {
-  global.fetch.mockImplementation((url, options = {}) => {
+  mockAuthenticatedFetch((url, options = {}) => {
     const path = new URL(url).pathname;
     if (path === '/events' || path === '/activities') return Promise.reject(new Error('API indisponível durante o teste'));
     if (path === '/jobs' && options.method === 'POST') {
@@ -286,7 +377,7 @@ test('job form requires requirements and posts them for pending moderation', asy
     return Promise.reject(new Error(`Unexpected request: ${path}`));
   });
 
-  render(<App />);
+  await renderApp();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
   fireEvent.click(screen.getByRole('link', { name: /empregabilidade/i }));
   fireEvent.click(screen.getByRole('tab', { name: /vagas de emprego/i }));

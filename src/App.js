@@ -8,6 +8,7 @@ import {
   createMember,
   createScale,
   createSocialCase,
+  getCurrentUser,
   getCourses,
   getDashboardSummary,
   getEvents,
@@ -16,8 +17,11 @@ import {
   getMembers,
   getScales,
   getSocialCases,
+  login,
+  register,
   updateMember,
   updateSocialCase,
+  AUTH_TOKEN_KEY,
 } from './services/api';
 
 const navigation = [
@@ -75,6 +79,7 @@ const routeTitles = {
   '/empregabilidade': 'Empregabilidade e Cursos',
   '/financeiro': 'Financeiro',
   '/login': 'Entrar',
+  '/cadastro': 'Cadastrar-se',
 };
 
 function Icon({ name, size = 18, strokeWidth = 1.8 }) {
@@ -190,7 +195,8 @@ function ConnectionNotice({ error, onDismiss, onRetry, fallbackMessage = 'Exibin
   );
 }
 
-function Sidebar({ activePath, onNavigate, onOpenProfile }) {
+function Sidebar({ activePath, onNavigate, onOpenProfile, user }) {
+  const displayName = user?.nome || user?.email || 'Usuário';
   return (
     <aside className="sidebar">
       <a className="brand" href="/" onClick={(event) => onNavigate(event, '/')}>
@@ -208,9 +214,9 @@ function Sidebar({ activePath, onNavigate, onOpenProfile }) {
       </nav>
       <div className="sidebar-bottom">
         <div className="sidebar-help"><span className="help-mark"><Icon name="heart" size={17} /></span><strong>Uma comunidade<br />que cuida.</strong><span>Juntos, fazemos a diferença.</span></div>
-        <button className="profile-button" type="button" aria-label="Abrir perfil de Pr. Carlos" onClick={onOpenProfile}>
-          <img className="profile-avatar" src="/pastor-carlos.svg" alt="Foto de perfil de Pr. Carlos" />
-          <span className="profile-copy"><strong>Pr. Carlos</strong><small>Admin Geral</small></span>
+        <button className="profile-button" type="button" aria-label={`Abrir perfil de ${displayName}`} onClick={onOpenProfile}>
+          <Avatar name={displayName} color="green" />
+          <span className="profile-copy"><strong>{displayName}</strong><small>{user?.role || 'Membro'}</small></span>
           <Icon name="more" size={18} />
         </button>
       </div>
@@ -218,7 +224,7 @@ function Sidebar({ activePath, onNavigate, onOpenProfile }) {
   );
 }
 
-function Topbar({ title, onNavigate, setModal, onLogout }) {
+function Topbar({ title, onNavigate, setModal, onLogout, user }) {
   const date = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' }).format(new Date());
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -232,6 +238,7 @@ function Topbar({ title, onNavigate, setModal, onLogout }) {
   useClickOutside(profileRef, () => setProfileOpen(false));
   useClickOutside(notificationsRef, () => setNotificationsOpen(false));
   const unreadCount = notifications.filter((notification) => !notification.read).length;
+  const displayName = user?.nome || user?.email || 'Usuário';
   function visitNotification(notification) {
     setNotifications((current) => current.map((item) => item.id === notification.id ? { ...item, read: true } : item));
     setNotificationsOpen(false);
@@ -248,15 +255,15 @@ function Topbar({ title, onNavigate, setModal, onLogout }) {
         </div>
         <span className="topbar-divider" />
         <div className="popover-anchor" ref={profileRef}>
-          <button className="quick-profile" type="button" aria-expanded={profileOpen} onClick={() => { setProfileOpen((open) => !open); setNotificationsOpen(false); }}><Avatar name="Pr. Carlos" color="green" small /><span><strong>Pr. Carlos</strong><small>Administrador</small></span><Icon name="chevronDown" size={15} /></button>
-          {profileOpen && <div className="popover profile-popover" role="menu"><div className="profile-menu-heading"><Avatar name="Pr. Carlos" color="green" /><span><strong>Pr. Carlos</strong><small>Administrador</small></span></div><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'profile', title: 'Meu perfil' }); }}>Meu perfil</button><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'settings', title: 'Configurações' }); }}>Configurações</button><button role="menuitem" type="button" onClick={onLogout}>Encerrar sessão</button></div>}
+          <button className="quick-profile" type="button" aria-expanded={profileOpen} onClick={() => { setProfileOpen((open) => !open); setNotificationsOpen(false); }}><Avatar name={displayName} color="green" small /><span><strong>{displayName}</strong><small>{user?.role || 'Membro'}</small></span><Icon name="chevronDown" size={15} /></button>
+          {profileOpen && <div className="popover profile-popover" role="menu"><div className="profile-menu-heading"><Avatar name={displayName} color="green" /><span><strong>{displayName}</strong><small>{user?.email}</small></span></div><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'profile', title: 'Meu perfil', user }); }}>Meu perfil</button><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'settings', title: 'Configurações' }); }}>Configurações</button><button role="menuitem" type="button" onClick={onLogout}>Encerrar sessão</button></div>}
         </div>
       </div>
     </header>
   );
 }
 
-function DashboardPage({ setModal }) {
+function DashboardPage({ setModal, user }) {
   const [events, setEvents] = useState([]);
   const [activities, setActivities] = useState([]);
   const [summary, setSummary] = useState(null);
@@ -294,7 +301,7 @@ function DashboardPage({ setModal }) {
       <section className="welcome-panel">
         <div className="welcome-copy">
           <span className="welcome-overline"><span className="welcome-sun">✦</span> {welcomeDate}</span>
-          <h1>Olá, Pastor Carlos <span>👋</span></h1>
+          <h1>Olá, {user?.nome || user?.email || 'Usuário'} <span>👋</span></h1>
           <p>Que bom ter você por aqui. Veja o que está acontecendo na sua comunidade.</p>
         </div>
         <div className="welcome-art" aria-hidden="true"><span className="art-halo" /><span className="art-cross">✝</span><span className="art-leaf leaf-one">⌁</span><span className="art-leaf leaf-two">⌁</span><span className="art-sparkle">✦</span></div>
@@ -749,7 +756,7 @@ function CreateModal({ modal, onClose }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   if (!modal) return null;
-  const isReadOnly = ['registrations', 'eventDetails', 'activityList', 'caseHistory', 'caseDetails', 'moderation'].includes(modal.type);
+  const isReadOnly = ['registrations', 'eventDetails', 'activityList', 'caseHistory', 'caseDetails', 'moderation', 'profile'].includes(modal.type);
   async function submit(event) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget).entries());
@@ -758,7 +765,7 @@ function CreateModal({ modal, onClose }) {
     try {
       if (modal.onSave) await modal.onSave(values);
       else if (modal.type === 'member') await createMember(values);
-      else if (modal.type === 'profile' || modal.type === 'settings') {
+      else if (modal.type === 'settings') {
         localStorage.setItem(`ieq-${modal.type}`, JSON.stringify(values));
       }
       onClose();
@@ -781,6 +788,7 @@ function CreateModal({ modal, onClose }) {
             modal.type === 'caseDetails' ? <><strong>{modal.item?.name || modal.item?.fullName || 'Assistido'}</strong><p>Status: {modal.item?.status || 'Pendente'}</p><p>{modal.item?.demand || modal.item?.description || 'Sem detalhes adicionais.'}</p><p>Este caso contém dados sensíveis. Compartilhe apenas com a equipe autorizada.</p></> :
               modal.type === 'caseHistory' ? (modal.cases || []).length ? <ul>{modal.cases.map((item, index) => <li key={item.id || index}>{item.name || item.fullName} — {item.status || 'Pendente'} ({item.time || item.createdAt || 'sem data'})</li>)}</ul> : <EmptyState title="Nenhum atendimento registrado" /> :
                 modal.type === 'activityList' ? (modal.activities || []).length ? <ul>{modal.activities.map((item, index) => <li key={item.id || index}>{item.title || item.description} — {item.time || item.createdAt || ''}</li>)}</ul> : <EmptyState title="Nenhuma atividade registrada" /> :
+                  modal.type === 'profile' ? <><strong>{modal.user?.nome || 'Conta'}</strong><p>{modal.user?.email}</p><p>Perfil: {modal.user?.role || 'Membro'}</p></> :
                   <>
                     <p><strong>{modal.item?.title || 'Oportunidade'}</strong></p>
                     {(modal.item?.registrations || modal.item?.applicants || []).length ? <ul>{(modal.item.registrations || modal.item.applicants).map((person, index) => <li key={person.id || index}>{person.name || person.fullName || person.email || 'Inscrito'}</li>)}</ul> : <EmptyState title="Nenhuma inscrição recebida" description="As inscrições aparecerão aqui quando estiverem disponíveis na API." />}
@@ -829,11 +837,6 @@ function CreateModal({ modal, onClose }) {
             <label className="form-label" htmlFor="create-demand">Demanda relatada<span className="required-mark"> *</span></label><textarea id="create-demand" name="demand" rows="4" className="modal-input modal-textarea" required />
             <label className="consent-field"><input type="checkbox" name="confidential" value="true" required /> Confirmo que este registro contém dado sensível e será tratado com sigilo.</label>
           </>}
-          {modal.type === 'profile' && <>
-            <label className="form-label" htmlFor="profile-name">Nome</label><input id="profile-name" name="name" className="modal-input" defaultValue="Pr. Carlos" />
-            <label className="form-label" htmlFor="profile-email">E-mail</label><input id="profile-email" name="email" type="email" className="modal-input" placeholder="E-mail da conta" />
-            <p className="form-hint">Perfil salvo neste navegador. O backend atual não oferece edição de conta.</p>
-          </>}
           {modal.type === 'settings' && <>
             <label className="consent-field"><input type="checkbox" name="emailNotifications" value="true" defaultChecked /> Receber avisos de atividades</label>
             <label className="consent-field"><input type="checkbox" name="compactView" value="true" /> Usar visualização compacta</label>
@@ -850,13 +853,139 @@ function CreateModal({ modal, onClose }) {
   );
 }
 
-function LoginPage() {
-  return <section className="panel login-panel"><span className="brand-symbol"><span>IEQ</span><i /></span><h1>Sessão encerrada</h1><p>A autenticação da aplicação ainda não está conectada a um provedor de login. Entre em contato com o administrador para recuperar o acesso.</p></section>;
+function LoginPage({ onAuthenticated, notice = '' }) {
+  const [mode, setMode] = useState('login');
+  const [nome, setNome] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const isRegistering = mode === 'register';
+
+  async function submit(event) {
+    event.preventDefault();
+    setError('');
+    setSuccess('');
+    if (password.length < 8) {
+      setError('A senha deve ter pelo menos 8 caracteres.');
+      return;
+    }
+    if (isRegistering && password !== confirmation) {
+      setError('As senhas não conferem.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      if (isRegistering) {
+        await register({ nome: nome.trim() || undefined, email: email.trim(), password });
+        setPassword('');
+        setConfirmation('');
+        setMode('login');
+        setSuccess('Cadastro concluído. Entre com seu e-mail e senha.');
+      } else {
+        const session = await login({ identifier: email.trim(), password });
+        window.localStorage.setItem(AUTH_TOKEN_KEY, session.token);
+        onAuthenticated(session.user);
+      }
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setPassword('');
+      setConfirmation('');
+      setLoading(false);
+    }
+  }
+
+  return (
+    <section className="panel login-panel">
+      <span className="brand-symbol"><span>IEQ</span><i /></span>
+      <h1>{isRegistering ? 'Criar conta' : 'Entrar'}</h1>
+      <p>{isRegistering ? 'Cadastre-se para acessar a comunidade IEQ Cachoeira.' : 'Acesse sua conta para continuar.'}</p>
+      {notice && <p className="auth-notice" role="status">{notice}</p>}
+      {success && <p className="auth-success" role="status">{success}</p>}
+      <form className="auth-form" onSubmit={submit}>
+        {isRegistering && <>
+          <label className="form-label" htmlFor="auth-name">Nome (opcional)</label>
+          <input id="auth-name" className="modal-input" type="text" autoComplete="name" value={nome} onChange={(event) => setNome(event.target.value)} />
+        </>}
+        <label className="form-label" htmlFor="auth-email">E-mail / Usuário</label>
+        <input id="auth-email" className="modal-input" type="email" required autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} />
+        <label className="form-label" htmlFor="auth-password">Senha</label>
+        <input id="auth-password" className="modal-input" type="password" required minLength={8} autoComplete={isRegistering ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} />
+        {isRegistering && <>
+          <span className="form-hint">A senha deve conter no mínimo 8 caracteres.</span>
+          <label className="form-label" htmlFor="auth-confirmation">Confirme a senha</label>
+          <input id="auth-confirmation" className="modal-input" type="password" required minLength={8} autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />
+        </>}
+        {error && <p className="auth-error" role="alert">{error}</p>}
+        <button className="button button-primary auth-submit" type="submit" disabled={loading}>
+          {loading ? <><span className="spinner spinner-light" /> Aguarde...</> : isRegistering ? 'Cadastrar-se' : 'Entrar'}
+        </button>
+      </form>
+      <button className="auth-switch" type="button" onClick={() => { setMode(isRegistering ? 'login' : 'register'); setError(''); setSuccess(''); }}>
+        {isRegistering ? 'Já tenho conta — Entrar' : 'Cadastrar-se'}
+      </button>
+    </section>
+  );
 }
 
 function App() {
   const [path, setPath] = useState(getPath);
   const [modal, setModal] = useState(null);
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authNotice, setAuthNotice] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!window.localStorage.getItem(AUTH_TOKEN_KEY)) {
+      setAuthLoading(false);
+      if (getPath() !== '/login') {
+        window.history.replaceState({}, '', '/login');
+        setPath('/login');
+        setAuthNotice('Entre para acessar o sistema.');
+      }
+      return () => { active = false; };
+    }
+
+    getCurrentUser()
+      .then((currentUser) => {
+        if (active) setUser(currentUser);
+      })
+      .catch(() => {
+        if (active) {
+          setUser(null);
+          setAuthNotice('Sua sessão expirou. Entre novamente.');
+          if (getPath() !== '/login') {
+            window.history.replaceState({}, '', '/login');
+            setPath('/login');
+          }
+        }
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    function handleUnauthorized() {
+      setUser(null);
+      setAuthNotice('Sua sessão expirou. Entre novamente.');
+      setModal(null);
+      if (getPath() !== '/login') {
+        window.history.pushState({}, '', '/login');
+        setPath('/login');
+      }
+    }
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
+  }, []);
+
   useEffect(() => {
     const updatePath = () => setPath(getPath());
     window.addEventListener('popstate', updatePath);
@@ -873,19 +1002,27 @@ function App() {
     }
   }
   function logout() {
-    ['localStorage', 'sessionStorage'].forEach((storageName) => {
-      const storage = window[storageName];
-      Object.keys(storage).filter((key) => /token|auth|session/i.test(key)).forEach((key) => storage.removeItem(key));
-    });
+    window.localStorage.removeItem(AUTH_TOKEN_KEY);
+    setUser(null);
+    setAuthNotice('Sessão encerrada.');
     setModal(null);
     navigate(null, '/login');
   }
+  function handleAuthenticated(authenticatedUser) {
+    setUser(authenticatedUser);
+    setAuthNotice('');
+    navigate(null, '/');
+  }
   function openProfile() {
-    setModal({ type: 'profile', title: 'Meu perfil' });
+    setModal({ type: 'profile', title: 'Meu perfil', user });
+  }
+  if (authLoading) return <div className="auth-loading"><LoadingState label="Validando sessão..." /></div>;
+  if (!user || path === '/login' || path === '/cadastro') {
+    return <main className="auth-shell"><LoginPage onAuthenticated={handleAuthenticated} notice={authNotice} /></main>;
   }
   const title = routeTitles[path] || routeTitles['/'];
   const activePath = path === '/triagem-social' ? '/triagem' : path;
-  return <div className="app-shell"><Sidebar activePath={routeTitles[activePath] ? activePath : '/'} onNavigate={navigate} onOpenProfile={openProfile} /><main className="main-area"><Topbar title={title} onNavigate={navigate} setModal={setModal} onLogout={logout} /><div className="page-content">{path === '/' ? <DashboardPage setModal={setModal} /> : path === '/membros' ? <MembersPage setModal={setModal} /> : path === '/triagem' || path === '/triagem-social' ? <TriagePage setModal={setModal} /> : path === '/empregabilidade' ? <EmploymentPage setModal={setModal} /> : path === '/eventos' ? <EventsPage setModal={setModal} /> : path === '/escalas' ? <ScalesPage setModal={setModal} onNavigate={navigate} /> : path === '/financeiro' ? <FinancePage setModal={setModal} /> : path === '/login' ? <LoginPage /> : <DashboardPage setModal={setModal} />}<footer className="page-footer"><span>© 2026 IEQ Cachoeira</span><span>Feito com <span className="footer-heart">♥</span> para servir melhor.</span></footer></div></main><CreateModal modal={modal} onClose={() => setModal(null)} /></div>;
+  return <div className="app-shell"><Sidebar activePath={routeTitles[activePath] ? activePath : '/'} onNavigate={navigate} onOpenProfile={openProfile} user={user} /><main className="main-area"><Topbar title={title} onNavigate={navigate} setModal={setModal} onLogout={logout} user={user} /><div className="page-content">{path === '/' ? <DashboardPage setModal={setModal} user={user} /> : path === '/membros' ? <MembersPage setModal={setModal} /> : path === '/triagem' || path === '/triagem-social' ? <TriagePage setModal={setModal} /> : path === '/empregabilidade' ? <EmploymentPage setModal={setModal} /> : path === '/eventos' ? <EventsPage setModal={setModal} /> : path === '/escalas' ? <ScalesPage setModal={setModal} onNavigate={navigate} /> : path === '/financeiro' ? <FinancePage setModal={setModal} /> : <DashboardPage setModal={setModal} user={user} />}<footer className="page-footer"><span>© 2026 IEQ Cachoeira</span><span>Feito com <span className="footer-heart">♥</span> para servir melhor.</span></footer></div></main><CreateModal modal={modal} onClose={() => setModal(null)} /></div>;
 }
 
 export default App;

@@ -2,12 +2,18 @@ const runtimeConfig = typeof window !== 'undefined' ? window.__IEQ_CONFIG__ : un
 const configuredUrl = runtimeConfig?.apiUrl || process.env.REACT_APP_API_URL || process.env.VITE_API_URL;
 
 export const API_BASE_URL = (configuredUrl || 'https://backend-projectieqcachoeira.onrender.com').replace(/\/+$/, '');
+export const AUTH_TOKEN_KEY = 'auth-token';
 const REQUEST_TIMEOUT_MS = 60000;
+
+function getAuthToken() {
+  return typeof window !== 'undefined' ? window.localStorage.getItem(AUTH_TOKEN_KEY) : null;
+}
 
 async function request(path, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let response;
+  const token = getAuthToken();
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       ...options,
@@ -15,6 +21,7 @@ async function request(path, options = {}) {
       headers: {
         Accept: 'application/json',
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...options.headers,
       },
     });
@@ -28,6 +35,10 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
+    if (response.status === 401 && typeof window !== 'undefined') {
+      window.localStorage.removeItem(AUTH_TOKEN_KEY);
+      window.dispatchEvent(new CustomEvent('auth:unauthorized'));
+    }
     const contentType = response.headers.get('content-type') || '';
     let body = null;
     if (contentType.includes('application/json')) {
@@ -38,7 +49,9 @@ async function request(path, options = {}) {
       }
     }
     const message = body?.message || body?.error;
-    throw new Error(message ? `${message} (HTTP ${response.status})` : `A rota ${path} respondeu com HTTP ${response.status}.`);
+    const error = new Error(message ? `${message} (HTTP ${response.status})` : `A rota ${path} respondeu com HTTP ${response.status}.`);
+    error.status = response.status;
+    throw error;
   }
 
   if (response.status === 204) return null;
@@ -54,6 +67,9 @@ function post(path, payload) {
   return request(path, { method: 'POST', body: JSON.stringify(payload) });
 }
 
+export const register = (payload) => post('/auth/register', payload);
+export const login = (payload) => post('/auth/login', payload);
+export const getCurrentUser = () => get('/auth/me');
 export const getMembers = () => get('/members');
 export const createMember = (payload) => post('/members', payload);
 export const updateMember = (id, payload) => request(`/members/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) });

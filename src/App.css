@@ -2942,19 +2942,39 @@
 
 .login-panel {
   display: grid;
-  justify-items: center;
-  max-width: 500px;
-  margin: 70px auto;
-  padding: 35px;
-  text-align: center;
+  justify-items: stretch;
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 36px;
+  text-align: left;
+}
+
+.auth-shell {
+  display: grid;
+  min-height: 100vh;
+  align-items: center;
+  padding: 24px;
+  background: #f5f7f4;
+}
+
+.auth-loading {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+}
+
+.auth-loading .loading-state {
+  justify-content: center;
 }
 
 .login-panel .brand-symbol {
   margin-bottom: 14px;
+  justify-self: center;
 }
 
 .login-panel h1 {
-  margin: 0 0 8px;
+  margin: 0;
+  text-align: center;
   font-family: Georgia, serif;
   font-size: 24px;
 }
@@ -2963,6 +2983,59 @@
   color: var(--ink-soft);
   font-size: 12px;
   line-height: 1.6;
+  text-align: center;
+}
+
+.auth-form {
+  display: grid;
+  gap: 9px;
+  margin-top: 16px;
+}
+
+.auth-form .form-label {
+  margin: 4px 0 0;
+}
+
+.auth-form .form-hint {
+  margin: -5px 0 0;
+}
+
+.auth-submit {
+  justify-content: center;
+  margin-top: 9px;
+}
+
+.auth-error,
+.login-panel .auth-error {
+  margin: 3px 0;
+  color: #a63232;
+  text-align: left;
+}
+
+.login-panel .auth-notice,
+.login-panel .auth-success {
+  width: 100%;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #edf5ef;
+  text-align: left;
+}
+
+.login-panel .auth-success {
+  color: #23603b;
+}
+
+.auth-switch {
+  display: block;
+  margin: 17px auto 0;
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 @media (max-width: 640px) {
@@ -2976,6 +3049,10 @@
 
   .connection-notice .reconnect-button {
     margin-left: 27px;
+  }
+
+  .login-panel {
+    padding: 26px 20px;
   }
 
   .profile-button {
