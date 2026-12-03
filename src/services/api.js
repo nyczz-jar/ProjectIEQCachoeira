@@ -183,6 +183,17 @@ export const createCourse = (payload) => post('/courses', {
   ...(payload.startDate || payload.dataInicio ? { dataInicio: payload.startDate ?? payload.dataInicio } : {}),
   ...(payload.endDate || payload.dataTermino ? { dataTermino: payload.endDate ?? payload.dataTermino } : {}),
 });
+export const updateCourse = (id, payload) => request(`/courses/${encodeURIComponent(id)}`, {
+  method: 'PUT',
+  body: JSON.stringify({
+    ...(payload.title !== undefined ? { nome: payload.title } : {}),
+    ...(payload.category !== undefined ? { categoria: payload.category } : {}),
+    ...(payload.description !== undefined ? { descricao: payload.description } : {}),
+    ...(payload.startDate !== undefined ? { dataInicio: payload.startDate } : {}),
+    ...(payload.endDate !== undefined ? { dataTermino: payload.endDate } : {}),
+  }),
+});
+export const cancelCourse = (id) => request(`/courses/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const getJobs = (params = {}) => get(withQuery('/jobs', params));
 export const createJob = (payload) => post('/jobs', {
   titulo: payload.title ?? payload.titulo,
@@ -190,6 +201,16 @@ export const createJob = (payload) => post('/jobs', {
   descricao: payload.description ?? payload.descricao,
   requisitos: payload.requirements ?? payload.requisitos,
 });
+export const updateJob = (id, payload) => request(`/jobs/${encodeURIComponent(id)}`, {
+  method: 'PUT',
+  body: JSON.stringify({
+    ...(payload.title !== undefined ? { titulo: payload.title } : {}),
+    ...(payload.company !== undefined ? { empresa: payload.company } : {}),
+    ...(payload.description !== undefined ? { descricao: payload.description } : {}),
+    ...(payload.requirements !== undefined ? { requisitos: payload.requirements } : {}),
+  }),
+});
+export const cancelJob = (id) => request(`/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const getFinanceSummary = (month, params = {}) => get(withQuery('/finance/summary', { ...params, ...(month ? { month } : {}) }));
 export const createFinancialTransaction = (payload) => post('/finance/transactions', payload);
 export const moderateCourse = (id, status, reason) => request(`/courses/${encodeURIComponent(id)}/moderation`, { method: 'PATCH', body: JSON.stringify({ status, reason }) });

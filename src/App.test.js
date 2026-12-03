@@ -148,6 +148,147 @@ test('switches between courses and job listings', async () => {
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
 });
 
+test('admin reviews course and job proposals and approves course and event registrations', async () => {
+  const pendingCourse = { id: 2, title: 'Curso pendente', description: 'Proposta de curso', status: 'Pendente' };
+  const pendingJob = { id: 3, title: 'Vaga pendente', description: 'Proposta de vaga', status: 'Pendente' };
+  const courseEnrollment = { id: 21, status: 'Pendente', user: { nome: 'Ana Curso', email: 'ana@example.com' } };
+  const eventEnrollment = { id: 31, status: 'Pendente', user: { nome: 'Bruno Evento', email: 'bruno@example.com' } };
+  const event = { id: 'event-1', title: 'Culto teste', date: new Date().toISOString(), location: 'Templo' };
+  mockAuthenticatedFetch((url, options = {}) => {
+    const requestUrl = new URL(url);
+    const path = requestUrl.pathname;
+    if (path === '/notifications/summary') return Promise.resolve(jsonResponse({ triagesOpen: 0, coursesPending: 0, jobsPending: 0, scalesNext7Days: 0 }));
+    if (path === '/courses' && requestUrl.searchParams.get('status') === 'Pendente') return Promise.resolve(jsonResponse([pendingCourse]));
+    if (path === '/courses') return Promise.resolve(jsonResponse([{ id: 1, title: 'Curso aprovado', description: 'Descrição' }]));
+    if (path === '/jobs' && requestUrl.searchParams.get('status') === 'Pendente') return Promise.resolve(jsonResponse([pendingJob]));
+    if (path === '/jobs') return Promise.resolve(jsonResponse([]));
+    if (path === '/events') return Promise.resolve(jsonResponse([event]));
+    if (path === '/courses/2/moderation' && options.method === 'PATCH') {
+      return Promise.resolve(jsonResponse({ ...pendingCourse, status: JSON.parse(options.body).status }));
+    }
+    if (path === '/jobs/3/moderation' && options.method === 'PATCH') {
+      return Promise.resolve(jsonResponse({ ...pendingJob, status: JSON.parse(options.body).status }));
+    }
+    if (path === '/courses/1/enrollments' && !options.method) return Promise.resolve(jsonResponse([courseEnrollment]));
+    if (path === '/courses/1/enrollments/21' && options.method === 'PATCH') {
+      return Promise.resolve(jsonResponse({ ...courseEnrollment, status: JSON.parse(options.body).status }));
+    }
+    if (path === '/events/event-1/enrollments' && !options.method) return Promise.resolve(jsonResponse([eventEnrollment]));
+    if (path === '/events/event-1/enrollments/31' && options.method === 'PATCH') {
+      return Promise.resolve(jsonResponse({ ...eventEnrollment, status: JSON.parse(options.body).status }));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${path}`));
+  });
+
+  await renderApp();
+  fireEvent.click(screen.getByRole('link', { name: /empregabilidade/i }));
+  const courseProposal = await screen.findByText('Curso pendente');
+  const courseProposalRow = courseProposal.closest('article');
+  fireEvent.click(within(courseProposalRow).getByRole('button', { name: 'Aprovar' }));
+  expect(await screen.findByText('Curso pendente')).toBeInTheDocument();
+
+  const prompt = jest.spyOn(window, 'prompt').mockReturnValue('Requisitos não atendidos');
+  const jobProposal = screen.getByText('Vaga pendente').closest('article');
+  fireEvent.click(within(jobProposal).getByRole('button', { name: 'Rejeitar' }));
+  prompt.mockRestore();
+  await waitFor(() => expect(screen.queryByText('Vaga pendente')).not.toBeInTheDocument());
+  expect(JSON.parse(global.fetch.mock.calls.find(([url]) => new URL(url).pathname === '/jobs/3/moderation')[1].body)).toEqual({
+    status: 'Rejeitado',
+    reason: 'Requisitos não atendidos',
+  });
+
+  const courseCard = screen.getByText('Curso aprovado').closest('article');
+  fireEvent.click(within(courseCard).getByRole('button', { name: /gerenciar inscrições/i }));
+  const courseDialog = await screen.findByRole('dialog', { name: /inscrições do curso/i });
+  expect(await within(courseDialog).findByText('Ana Curso')).toBeInTheDocument();
+  fireEvent.click(within(courseDialog).getByRole('button', { name: 'Aprovar' }));
+  expect(await within(courseDialog).findByText('Confirmada')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('link', { name: /eventos/i }));
+  const eventRow = (await screen.findByText('Culto teste')).closest('article');
+  fireEvent.click(within(eventRow).getByRole('button', { name: 'Inscrições' }));
+  const eventDialog = await screen.findByRole('dialog', { name: /inscrições do evento/i });
+  expect(await within(eventDialog).findByText('Bruno Evento')).toBeInTheDocument();
+  fireEvent.click(within(eventDialog).getByRole('button', { name: 'Aprovar' }));
+  expect(await within(eventDialog).findByText('Confirmada')).toBeInTheDocument();
+});
+
+test('authors can edit and cancel their own pending proposals', async () => {
+  const memberUser = { id: 'member-user', nome: 'Membro Teste', email: 'member@example.com', role: 'Membro' };
+  mockAuthenticatedFetch((url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === '/courses') return Promise.resolve(jsonResponse([{ id: 2, title: 'Curso do autor', description: 'Descrição inicial', category: 'Tecnologia', status: 'Pendente', canEdit: true }]));
+    if (path === '/jobs') return Promise.resolve(jsonResponse([{ id: 3, title: 'Vaga do autor', description: 'Descrição inicial', requirements: 'Experiência', status: 'Pendente', canEdit: true }]));
+    if (path === '/courses/2' && options.method === 'PUT') {
+      return Promise.resolve(jsonResponse({ id: 2, title: JSON.parse(options.body).nome, description: JSON.parse(options.body).descricao, category: 'Tecnologia', status: 'Pendente', canEdit: true }));
+    }
+    if (path === '/jobs/3' && options.method === 'DELETE') return Promise.resolve(jsonResponse(null, 204));
+    return Promise.reject(new Error(`Unexpected request: ${path}`));
+  }, memberUser);
+
+  await renderApp();
+  fireEvent.click(screen.getByRole('link', { name: /empregabilidade/i }));
+  const courseCard = (await screen.findByText('Curso do autor')).closest('article');
+  fireEvent.click(within(courseCard).getByRole('button', { name: 'Editar proposta' }));
+  const courseDialog = screen.getByRole('dialog', { name: /editar proposta de curso/i });
+  fireEvent.change(within(courseDialog).getByLabelText(/título/i), { target: { value: 'Curso revisado' } });
+  fireEvent.change(within(courseDialog).getByLabelText(/descrição/i), { target: { value: 'Descrição revisada' } });
+  fireEvent.change(within(courseDialog).getByLabelText(/data de início/i), { target: { value: '2026-12-05' } });
+  fireEvent.click(within(courseDialog).getByRole('button', { name: /^salvar$/i }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  const updateRequest = global.fetch.mock.calls.find(([url, options]) => new URL(url).pathname === '/courses/2' && options.method === 'PUT');
+  expect(JSON.parse(updateRequest[1].body)).toEqual({
+    nome: 'Curso revisado',
+    categoria: 'Tecnologia',
+    descricao: 'Descrição revisada',
+    dataInicio: '2026-12-05',
+    dataTermino: '',
+  });
+
+  fireEvent.click(screen.getByRole('tab', { name: /vagas de emprego/i }));
+  const jobCard = (await screen.findByText('Vaga do autor')).closest('article');
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  fireEvent.click(within(jobCard).getByRole('button', { name: 'Cancelar proposta' }));
+  confirm.mockRestore();
+  await waitFor(() => expect(screen.queryByText('Vaga do autor')).not.toBeInTheDocument());
+  expect(global.fetch.mock.calls.some(([url, options]) => new URL(url).pathname === '/jobs/3' && options.method === 'DELETE')).toBe(true);
+});
+
+test('members can cancel course and event registrations after enrolling', async () => {
+  const memberUser = { id: 'member-user', nome: 'Membro Teste', email: 'member@example.com', role: 'Membro' };
+  const event = { id: 'event-1', title: 'Culto teste', date: new Date().toISOString(), location: 'Templo' };
+  mockAuthenticatedFetch((url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === '/courses') return Promise.resolve(jsonResponse([{ id: 1, title: 'Curso aprovado', description: 'Descrição', status: 'Aprovado' }]));
+    if (path === '/jobs') return Promise.resolve(jsonResponse([]));
+    if (path === '/events') return Promise.resolve(jsonResponse([event]));
+    if (path === '/courses/1/enrollments' && options.method === 'POST') return Promise.resolve(jsonResponse({ id: 41, status: 'Pendente' }));
+    if (path === '/courses/1/enrollments/41' && options.method === 'DELETE') return Promise.resolve(jsonResponse(null, 204));
+    if (path === '/events/event-1/enrollments' && options.method === 'POST') return Promise.resolve(jsonResponse({ id: 51, status: 'Pendente' }));
+    if (path === '/events/event-1/enrollments/51' && options.method === 'DELETE') return Promise.resolve(jsonResponse(null, 204));
+    return Promise.reject(new Error(`Unexpected request: ${path}`));
+  }, memberUser);
+  const alert = jest.spyOn(window, 'alert').mockImplementation(() => {});
+
+  await renderApp();
+  fireEvent.click(screen.getByRole('link', { name: /empregabilidade/i }));
+  const courseCard = (await screen.findByText('Curso aprovado')).closest('article');
+  fireEvent.click(within(courseCard).getByRole('button', { name: 'Inscrever-se' }));
+  fireEvent.click(await within(courseCard).findByRole('button', { name: 'Cancelar inscrição' }));
+  await waitFor(() => expect(global.fetch.mock.calls.some(([url, options]) => new URL(url).pathname === '/courses/1/enrollments/41' && options.method === 'DELETE')).toBe(true));
+
+  fireEvent.click(screen.getByRole('link', { name: /eventos/i }));
+  const eventRow = (await screen.findByText('Culto teste')).closest('article');
+  fireEvent.click(within(eventRow).getByRole('button', { name: /detalhes de culto teste/i }));
+  const dialog = await screen.findByRole('dialog', { name: /detalhes do evento/i });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Inscrever-se' }));
+  expect(await within(dialog).findByText('Sua inscrição foi enviada para análise.')).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar inscrição' }));
+  expect(await within(dialog).findByText('Sua inscrição foi cancelada.')).toBeInTheDocument();
+  expect(global.fetch.mock.calls.some(([url, options]) => new URL(url).pathname === '/events/event-1/enrollments/51' && options.method === 'DELETE')).toBe(true);
+  alert.mockRestore();
+});
+
 test('opens a notification and navigates to its related page', async () => {
   await renderApp();
   expect(screen.getByRole('button', { name: /^notificações$/i })).toBeInTheDocument();

@@ -2310,6 +2310,23 @@
   font-size: 9px;
 }
 
+.proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.proposal-actions .button {
+  min-height: 32px;
+  padding: 0 9px;
+  font-size: 8px;
+}
+
+.course-card-content .proposal-actions .button {
+  flex: 1 1 auto;
+}
+
 .job-list {
   display: grid;
   padding: 0 16px;
