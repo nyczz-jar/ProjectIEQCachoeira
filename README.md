@@ -26,6 +26,10 @@ npm start
 
 A URL padrão da API é `https://backend-projectieqcachoeira.onrender.com`.
 
+## Paginação e filtros
+
+As listas paginadas aceitam `page`, `limit`, `search`, `sortBy` e `sortOrder`. O limite máximo é 100 e a resposta usa `{ data, pagination }`.
+
 ## Migrações
 
 Antes de publicar uma versão nova do backend:

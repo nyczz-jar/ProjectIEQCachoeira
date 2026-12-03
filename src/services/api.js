@@ -98,6 +98,15 @@ function post(path, payload) {
   return request(path, { method: 'POST', body: JSON.stringify(payload) });
 }
 
+function withQuery(path, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') query.set(key, String(value));
+  });
+  const queryString = query.toString();
+  return `${path}${queryString ? `?${queryString}` : ''}`;
+}
+
 export const register = (payload) => post('/auth/register', payload);
 export const login = (payload) => post('/auth/login', payload);
 export const getCurrentUser = () => get('/auth/me');
@@ -115,7 +124,7 @@ export const updateUserRole = (id, role) => request(`/admin/users/${encodeURICom
   method: 'PATCH',
   body: JSON.stringify({ role }),
 });
-export const getMembers = () => get('/members');
+export const getMembers = (params = {}) => get(`/members${params.page || params.search ? `?${new URLSearchParams(Object.entries(params).filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => [key, String(value)])).toString()}` : ''}`);
 export const createMember = (payload) => post('/members', {
   name: payload.name ?? payload.fullName,
   email: payload.email,
@@ -139,13 +148,13 @@ export const updateMember = (id, payload) => request(`/members/${encodeURICompon
     ...(payload.lgpdAccepted !== undefined ? { lgpdAccepted: payload.lgpdAccepted === true || payload.lgpdAccepted === 'true' } : {}),
   }),
 });
-export const getEvents = () => get('/events');
+export const getEvents = (params = {}) => get(withQuery('/events', params));
 export const createEvent = (payload) => post('/events', payload);
 export const getRecentActivities = () => get('/activities');
 export const getDashboardSummary = () => get('/dashboard/summary');
-export const getScales = () => get('/scales');
+export const getScales = (params = {}) => get(withQuery('/scales', params));
 export const createScale = (payload) => post('/scales', payload);
-export const getSocialCases = () => request('/social-triage').catch((error) => {
+export const getSocialCases = (params = {}) => request(withQuery('/social-triage', params)).catch((error) => {
   if (!error.message.includes('HTTP 404')) throw error;
   return get('/social-riage');
 });
@@ -162,7 +171,7 @@ export const updateSocialCase = (id, payload) => request(`/social-triage/${encod
     ...(payload.notes !== undefined ? { notas: payload.notes } : {}),
   }),
 });
-export const getCourses = () => get('/courses');
+export const getCourses = (params = {}) => get(withQuery('/courses', params));
 export const createCourse = (payload) => post('/courses', {
   nome: payload.title ?? payload.nome,
   ...(payload.category || payload.categoria ? { categoria: payload.category ?? payload.categoria } : {}),
@@ -170,12 +179,12 @@ export const createCourse = (payload) => post('/courses', {
   ...(payload.startDate || payload.dataInicio ? { dataInicio: payload.startDate ?? payload.dataInicio } : {}),
   ...(payload.endDate || payload.dataTermino ? { dataTermino: payload.endDate ?? payload.dataTermino } : {}),
 });
-export const getJobs = () => get('/jobs');
+export const getJobs = (params = {}) => get(withQuery('/jobs', params));
 export const createJob = (payload) => post('/jobs', {
   titulo: payload.title ?? payload.titulo,
   ...(payload.company || payload.empresa ? { empresa: payload.company ?? payload.empresa } : {}),
   descricao: payload.description ?? payload.descricao,
   requisitos: payload.requirements ?? payload.requisitos,
 });
-export const getFinanceSummary = (month) => get(`/finance/summary${month ? `?month=${encodeURIComponent(month)}` : ''}`);
+export const getFinanceSummary = (month, params = {}) => get(withQuery('/finance/summary', { ...params, ...(month ? { month } : {}) }));
 export const createFinancialTransaction = (payload) => post('/finance/transactions', payload);
