@@ -5,6 +5,7 @@ export const API_BASE_URL = (configuredUrl || 'https://backend-projectieqcachoei
 export const AUTH_TOKEN_KEY = 'auth-token';
 export const AUTH_REFRESH_TOKEN_KEY = 'auth-refresh-token';
 const REQUEST_TIMEOUT_MS = 60000;
+let refreshPromise = null;
 
 function getAuthToken() {
   return typeof window !== 'undefined' ? window.localStorage.getItem(AUTH_TOKEN_KEY) : null;
@@ -30,12 +31,14 @@ async function request(path, options = {}) {
     if (response.status === 401 && path !== '/auth/refresh' && !options._skipRefresh) {
       const refreshToken = typeof window !== 'undefined' ? window.localStorage.getItem(AUTH_REFRESH_TOKEN_KEY) : null;
       if (refreshToken) {
-        const refreshResponse = await fetch(`${API_BASE_URL}/auth/refresh`, {
-          method: 'POST',
-          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refreshToken }),
-          signal: controller.signal,
-        });
+        if (!refreshPromise) {
+          refreshPromise = fetch(`${API_BASE_URL}/auth/refresh`, {
+            method: 'POST',
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refreshToken }),
+          }).finally(() => { refreshPromise = null; });
+        }
+        const refreshResponse = await refreshPromise;
         if (refreshResponse.ok) {
           const refreshed = await refreshResponse.json();
           window.localStorage.setItem(AUTH_TOKEN_KEY, refreshed.token);

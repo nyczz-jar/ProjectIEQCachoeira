@@ -29,6 +29,10 @@ import {
   AUTH_REFRESH_TOKEN_KEY,
   logoutSession,
   getNotificationSummary,
+  forgotPassword,
+  resetPassword,
+  changePassword,
+  logoutAllSessions,
 } from './services/api';
 
 export const TRIAGE_STATUSES = ['Pendente', 'Em Atendimento', 'Aguardando retorno', 'Encaminhado', 'Concluído'];
@@ -219,6 +223,16 @@ function Topbar({ title, onNavigate, setModal, onLogout, user }) {
   useEffect(() => {
     let active = true;
     async function loadNotifications() {
+      let settings = {};
+      try {
+        settings = JSON.parse(window.localStorage.getItem(`ieq-settings-${user?.email}`) || '{}');
+      } catch (_error) {
+        settings = {};
+      }
+      if (settings.emailNotifications === false) {
+        setNotifications([]);
+        return;
+      }
       try {
         const summary = await getNotificationSummary();
         if (!active) return;
@@ -240,7 +254,7 @@ function Topbar({ title, onNavigate, setModal, onLogout, user }) {
       window.clearInterval(interval);
       window.removeEventListener('focus', loadNotifications);
     };
-  }, []);
+  }, [user?.email]);
   useClickOutside(profileRef, () => setProfileOpen(false));
   useClickOutside(notificationsRef, () => setNotificationsOpen(false));
   const unreadCount = notifications.filter((notification) => !notification.read).length;
@@ -262,7 +276,7 @@ function Topbar({ title, onNavigate, setModal, onLogout, user }) {
         <span className="topbar-divider" />
         <div className="popover-anchor" ref={profileRef}>
           <button className="quick-profile" type="button" aria-expanded={profileOpen} onClick={() => { setProfileOpen((open) => !open); setNotificationsOpen(false); }}><Avatar name={displayName} color="green" small /><span><strong>{displayName}</strong><small><span className={`role-badge ${sessionRoleClass(user?.role)}`}><span />{sessionRoleName(user?.role)}</span></small></span><Icon name="chevronDown" size={15} /></button>
-          {profileOpen && <div className="popover profile-popover" role="menu"><div className="profile-menu-heading"><Avatar name={displayName} color="green" /><span><strong>{displayName}</strong><small>{user?.email}</small></span></div><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'profile', title: 'Meu perfil', user }); }}>Meu perfil</button><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'settings', title: 'Configurações' }); }}>Configurações</button><button role="menuitem" type="button" onClick={onLogout}>Encerrar sessão</button></div>}
+          {profileOpen && <div className="popover profile-popover" role="menu"><div className="profile-menu-heading"><Avatar name={displayName} color="green" /><span><strong>{displayName}</strong><small>{user?.email}</small></span></div><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'profile', title: 'Meu perfil', user }); }}>Meu perfil</button><button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'changePassword', title: 'Alterar senha' }); }}>Alterar senha</button>          <button role="menuitem" type="button" onClick={() => { setProfileOpen(false); setModal({ type: 'settings', title: 'Configurações', user }); }}>Configurações</button><button role="menuitem" type="button" onClick={() => { if (window.confirm('Encerrar todas as sessões deste usuário?')) logoutAllSessions().then(onLogout).catch(onLogout); }}>Sair de todos os dispositivos</button><button role="menuitem" type="button" onClick={onLogout}>Encerrar sessão</button></div>}
         </div>
       </div>
     </header>
@@ -894,8 +908,15 @@ function CreateModal({ modal, onClose }) {
     try {
       if (modal.onSave) await modal.onSave(values);
       else if (modal.type === 'member') await createMember(values);
+      else if (modal.type === 'changePassword') {
+        if (values.newPassword !== values.confirmPassword) throw new Error('As senhas não conferem.');
+        const result = await changePassword(values.currentPassword, values.newPassword);
+        if (result.token) window.localStorage.setItem(AUTH_TOKEN_KEY, result.token);
+      }
       else if (modal.type === 'settings') {
-        localStorage.setItem(`ieq-${modal.type}`, JSON.stringify(values));
+        localStorage.setItem(`ieq-settings-${modal.user?.email || 'default'}`, JSON.stringify({
+          emailNotifications: values.emailNotifications === 'true',
+        }));
       }
       onClose();
     } catch (cause) {
@@ -968,8 +989,15 @@ function CreateModal({ modal, onClose }) {
           </>}
           {modal.type === 'settings' && <>
             <label className="consent-field"><input type="checkbox" name="emailNotifications" value="true" defaultChecked /> Receber avisos de atividades</label>
-            <label className="consent-field"><input type="checkbox" name="compactView" value="true" /> Usar visualização compacta</label>
-            <p className="form-hint">Preferências salvas neste navegador.</p>
+            <p className="form-hint">Desmarque para ocultar e pausar os selos de notificações.</p>
+          </>}
+          {modal.type === 'changePassword' && <>
+            <label className="form-label" htmlFor="current-password">Senha atual</label>
+            <input id="current-password" name="currentPassword" type="password" className="modal-input" required autoComplete="current-password" />
+            <label className="form-label" htmlFor="new-password">Nova senha</label>
+            <input id="new-password" name="newPassword" type="password" className="modal-input" required minLength={8} autoComplete="new-password" />
+            <label className="form-label" htmlFor="confirm-new-password">Confirme a nova senha</label>
+            <input id="confirm-new-password" name="confirmPassword" type="password" className="modal-input" required minLength={8} autoComplete="new-password" />
           </>}
           {error && <p className="modal-error" role="alert">{error}</p>}
           <div className="modal-actions">
@@ -983,7 +1011,12 @@ function CreateModal({ modal, onClose }) {
 }
 
 function LoginPage({ onAuthenticated, notice = '', emailVerification }) {
-  const [mode, setMode] = useState('login');
+  const initialResetToken = new URL(window.location.href).searchParams.get('resetToken');
+  const [mode, setMode] = useState(initialResetToken ? 'reset' : 'login');
+  const [resetToken] = useState(initialResetToken);
+  useEffect(() => {
+    if (initialResetToken) window.history.replaceState({}, '', '/login');
+  }, [initialResetToken]);
   const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -1004,6 +1037,42 @@ function LoginPage({ onAuthenticated, notice = '', emailVerification }) {
     setError('');
     setSuccess('');
     setUnverifiedEmail('');
+    if (mode === 'forgot') {
+      setLoading(true);
+      try {
+        const result = await forgotPassword(email.trim());
+        setSuccess(result.message);
+      } catch (cause) {
+        setError(cause.message);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+    if (mode === 'reset') {
+      if (!resetToken) {
+        setError('Link de redefinição inválido.');
+        return;
+      }
+      if (password !== confirmation) {
+        setError('As senhas não conferem.');
+        return;
+      }
+      setLoading(true);
+      try {
+        const result = await resetPassword(resetToken, password);
+        setSuccess(result.message);
+        setMode('login');
+        window.history.replaceState({}, '', '/login');
+      } catch (cause) {
+        setError(cause.message);
+      } finally {
+        setPassword('');
+        setConfirmation('');
+        setLoading(false);
+      }
+      return;
+    }
     if (password.length < 8) {
       setError('A senha deve ter pelo menos 8 caracteres.');
       return;
@@ -1076,6 +1145,35 @@ function LoginPage({ onAuthenticated, notice = '', emailVerification }) {
     );
   }
 
+  if (mode === 'forgot' || mode === 'reset') {
+    const resetting = mode === 'reset';
+    return (
+      <section className="panel login-panel">
+        <span className="brand-symbol"><span>IEQ</span><i /></span>
+        <h1>{resetting ? 'Redefinir senha' : 'Esqueci minha senha'}</h1>
+        <p>{resetting ? 'Informe sua nova senha.' : 'Informe seu e-mail para receber as instruções.'}</p>
+        {error && <p className="auth-error" role="alert">{error}</p>}
+        {success && <p className="auth-success" role="status">{success}</p>}
+        <form className="auth-form" onSubmit={submit}>
+          {!resetting && <>
+            <label className="form-label" htmlFor="forgot-email">E-mail</label>
+            <input id="forgot-email" className="modal-input" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
+          </>}
+          {resetting && <>
+            <label className="form-label" htmlFor="reset-password">Nova senha</label>
+            <input id="reset-password" className="modal-input" type="password" required minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} />
+            <label className="form-label" htmlFor="reset-confirmation">Confirme a nova senha</label>
+            <input id="reset-confirmation" className="modal-input" type="password" required minLength={8} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />
+          </>}
+          <button className="button button-primary auth-submit" type="submit" disabled={loading}>
+            {loading ? 'Aguarde...' : resetting ? 'Redefinir senha' : 'Enviar instruções'}
+          </button>
+        </form>
+        <button className="auth-switch" type="button" onClick={() => { setMode('login'); setError(''); setSuccess(''); }}>Voltar para o Login</button>
+      </section>
+    );
+  }
+
   return (
     <section className="panel login-panel">
       <span className="brand-symbol"><span>IEQ</span><i /></span>
@@ -1112,6 +1210,7 @@ function LoginPage({ onAuthenticated, notice = '', emailVerification }) {
       <button className="auth-switch" type="button" onClick={() => { setMode(isRegistering ? 'login' : 'register'); setError(''); setSuccess(''); }}>
         {isRegistering ? 'Já tenho conta — Entrar' : 'Cadastrar-se'}
       </button>
+      {!isRegistering && <button className="auth-switch" type="button" onClick={() => { setMode('forgot'); setError(''); setSuccess(''); }}>Esqueci minha senha</button>}
     </section>
   );
 }

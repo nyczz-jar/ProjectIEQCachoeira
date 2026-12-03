@@ -245,6 +245,37 @@ test('register form enforces confirmation and submits new accounts to the API', 
   expect(screen.getByRole('heading', { name: /^entrar$/i })).toBeInTheDocument();
 });
 
+test('forgot and reset password screens submit API flows', async () => {
+  window.history.replaceState({}, '', '/login');
+  window.localStorage.removeItem(AUTH_TOKEN_KEY);
+  mockAuthenticatedFetch((url, options = {}) => {
+    if (new URL(url).pathname === '/auth/forgot-password') return Promise.resolve(jsonResponse({ message: 'Se o e-mail estiver cadastrado e confirmado, enviaremos instruções.' }));
+    if (new URL(url).pathname === '/auth/reset-password') return Promise.resolve(jsonResponse({ message: 'Senha redefinida com sucesso.' }));
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+  await renderApp();
+  fireEvent.click(screen.getByRole('button', { name: /esqueci minha senha/i }));
+  fireEvent.change(screen.getByLabelText(/^e-mail$/i), { target: { value: 'user@example.com' } });
+  fireEvent.click(screen.getByRole('button', { name: /enviar instruções/i }));
+  expect(await screen.findByRole('status')).toBeInTheDocument();
+});
+
+test('reset password URL removes token and submits the new password', async () => {
+  window.history.replaceState({}, '', '/login?resetToken=valid-reset');
+  window.localStorage.removeItem(AUTH_TOKEN_KEY);
+  mockAuthenticatedFetch((url, options = {}) => {
+    if (new URL(url).pathname === '/auth/reset-password') return Promise.resolve(jsonResponse({ message: 'Senha redefinida com sucesso.' }));
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+  await renderApp();
+  expect(screen.getByRole('heading', { name: /redefinir senha/i })).toBeInTheDocument();
+  expect(window.location.search).toBe('');
+  fireEvent.change(screen.getByLabelText(/^nova senha$/i), { target: { value: 'senha-nova-1' } });
+  fireEvent.change(screen.getByLabelText(/confirme a nova senha/i), { target: { value: 'senha-nova-1' } });
+  fireEvent.click(screen.getByRole('button', { name: /redefinir senha/i }));
+  expect(await screen.findByRole('heading', { name: /^entrar$/i })).toBeInTheDocument();
+});
+
 test('login stores only the returned access token and opens the authenticated application', async () => {
   window.history.replaceState({}, '', '/login');
   mockAuthenticatedFetch((url, options = {}) => {
