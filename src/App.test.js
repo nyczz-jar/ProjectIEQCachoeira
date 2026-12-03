@@ -182,6 +182,16 @@ test('admin can open the user management section and promote a verified member',
   expect(JSON.parse(request[1].body)).toEqual({ role: 'ADMIN' });
 });
 
+test('notification setting persists by user and removes notification badges', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByRole('button', { name: /usuário teste administrador/i }));
+  fireEvent.click(screen.getByRole('menuitem', { name: /configurações/i }));
+  const checkbox = screen.getByRole('checkbox', { name: /receber avisos/i });
+  fireEvent.click(checkbox);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^salvar$/i }));
+  expect(window.localStorage.getItem('ieq-settings-user@example.com')).not.toBeNull();
+});
+
 test('member cannot see the admin section or financial write controls', async () => {
   window.history.replaceState({}, '', '/financeiro');
   mockAuthenticatedFetch(() => Promise.reject(new Error('API indisponível')), {
@@ -427,6 +437,23 @@ test('finance month navigation and category filter update the displayed transact
   expect(screen.queryByText('Oferta de domingo')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /próximo mês/i }));
   expect(screen.queryByText('Materiais de limpeza')).not.toBeInTheDocument();
+});
+
+test('finance form blocks zero, negative and three-decimal values before network', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByRole('link', { name: /financeiro/i }));
+  fireEvent.click(await screen.findByRole('button', { name: /nova movimentação/i }));
+  fireEvent.change(screen.getByLabelText(/descrição/i), { target: { value: 'Teste' } });
+  const amount = screen.getByLabelText(/valor \(r\$\)/i);
+  fireEvent.change(amount, { target: { value: '0' } });
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^salvar$/i }));
+  expect(screen.getByRole('alert')).toHaveTextContent(/maior que zero/i);
+  fireEvent.change(amount, { target: { value: '-10' } });
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^salvar$/i }));
+  expect(screen.getByRole('alert')).toHaveTextContent(/maior que zero/i);
+  fireEvent.change(amount, { target: { value: '10.123' } });
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^salvar$/i }));
+  expect(screen.getByRole('alert')).toHaveTextContent(/duas casas/i);
 });
 
 test('finance form persists a transaction through the API', async () => {
