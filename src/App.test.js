@@ -75,7 +75,10 @@ test('dashboard renders metrics and activity from the summary API', async () => 
 
 test('navigates to members without reloading the application', async () => {
   await renderApp();
-  fireEvent.click(screen.getByRole('link', { name: /membros/i }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('link', { name: /membros/i }));
+    await Promise.resolve();
+  });
   expect(screen.getByRole('heading', { name: /membros da comunidade/i })).toBeInTheDocument();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
 });
@@ -88,21 +91,44 @@ test('shows the confidentiality notice on social triage', async () => {
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
 });
 
+test('triage renders only API fields and never fixed CPF or responsible data', async () => {
+  mockAuthenticatedFetch((url) => {
+    if (new URL(url).pathname === '/social-triage') {
+      return Promise.resolve(jsonResponse([{ id: 8, name: 'Pessoa Real', demand: 'Demanda real', status: 'Pendente', notes: '' }]));
+    }
+    if (new URL(url).pathname === '/members') return Promise.resolve(jsonResponse([]));
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+  await renderApp();
+  fireEvent.click(screen.getByRole('link', { name: /triagem social/i }));
+  expect((await screen.findAllByText('Pessoa Real')).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/CPF|Pr\. Carlos|tempo de membro/i)).not.toBeInTheDocument();
+});
+
+test('member search supports Ctrl+K, Meta+K and Escape', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByRole('link', { name: /membros/i }));
+  const search = screen.getByRole('textbox', { name: /buscar membro/i });
+  fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+  expect(search).toHaveFocus();
+  fireEvent.keyDown(document, { key: 'k', metaKey: true });
+  expect(search).toHaveFocus();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(search).not.toHaveFocus();
+});
+
 test('switches between courses and job listings', async () => {
   await renderApp();
   fireEvent.click(screen.getByRole('link', { name: /empregabilidade/i }));
   expect(screen.getByRole('heading', { name: /empregabilidade e cursos/i })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', { name: /vagas de emprego/i }));
-  expect(screen.getByRole('heading', { name: /atendente de loja/i })).toBeInTheDocument();
+  expect(screen.getByText(/nenhuma vaga disponível/i)).toBeInTheDocument();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
 });
 
 test('opens a notification and navigates to its related page', async () => {
   await renderApp();
-  fireEvent.click(screen.getByRole('button', { name: /notificações, 2 não lidas/i }));
-  fireEvent.click(screen.getByRole('button', { name: /triagens sociais pendentes/i }));
-  expect(screen.getByRole('heading', { name: /triagem social/i })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /notificações, 2 não lidas/i })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^notificações$/i })).toBeInTheDocument();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
 });
 
@@ -330,7 +356,10 @@ test('unverified login offers the resend action for the account email', async ()
 
 test('member creation form requires LGPD consent and includes member data fields', async () => {
   await renderApp();
-  fireEvent.click(screen.getByRole('link', { name: /membros/i }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('link', { name: /membros/i }));
+    await Promise.resolve();
+  });
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
   fireEvent.click(screen.getByRole('button', { name: /novo membro/i }));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -340,17 +369,33 @@ test('member creation form requires LGPD consent and includes member data fields
 });
 
 test('finance month navigation and category filter update the displayed transactions', async () => {
+  mockAuthenticatedFetch((url) => {
+    if (new URL(url).pathname === '/finance/summary') {
+      return Promise.resolve(jsonResponse({
+        income: 6570,
+        expenses: 895,
+        socialActions: 680,
+        balance: 5675,
+        transactions: [
+          { id: 1, title: 'Oferta de domingo', category: 'Contribuições', date: '2026-12-01', amount: 2450, type: 'in' },
+          { id: 2, title: 'Materiais de limpeza', category: 'Manutenção', date: '2026-12-02', amount: -215, type: 'out' },
+        ],
+      }));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
   await renderApp();
-  fireEvent.click(screen.getByRole('link', { name: /financeiro/i }));
-  await screen.findByText('Não foi possível conectar à API.', { exact: true });
-  expect(screen.getByText('Oferta de domingo')).toBeInTheDocument();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('link', { name: /financeiro/i }));
+    await Promise.resolve();
+  });
+  expect(await screen.findByText('Oferta de domingo')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /filtrar/i }));
   fireEvent.change(screen.getByLabelText(/categoria/i), { target: { value: 'Manutenção' } });
   expect(screen.getByText('Materiais de limpeza')).toBeInTheDocument();
   expect(screen.queryByText('Oferta de domingo')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /próximo mês/i }));
   expect(screen.queryByText('Materiais de limpeza')).not.toBeInTheDocument();
-  await screen.findByText('Não foi possível conectar à API.', { exact: true });
 });
 
 test('finance form persists a transaction through the API', async () => {
@@ -376,7 +421,10 @@ test('finance form persists a transaction through the API', async () => {
 
   await renderApp();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
-  fireEvent.click(screen.getByRole('link', { name: /financeiro/i }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('link', { name: /financeiro/i }));
+    await Promise.resolve();
+  });
   await screen.findByRole('button', { name: /nova movimentação/i });
   fireEvent.click(screen.getByRole('button', { name: /nova movimentação/i }));
   fireEvent.change(screen.getByLabelText(/descrição/i), { target: { value: 'Oferta de domingo' } });

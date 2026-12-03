@@ -3,6 +3,7 @@ const configuredUrl = runtimeConfig?.apiUrl || process.env.REACT_APP_API_URL || 
 
 export const API_BASE_URL = (configuredUrl || 'https://backend-projectieqcachoeira.onrender.com').replace(/\/+$/, '');
 export const AUTH_TOKEN_KEY = 'auth-token';
+export const AUTH_REFRESH_TOKEN_KEY = 'auth-refresh-token';
 const REQUEST_TIMEOUT_MS = 60000;
 
 function getAuthToken() {
@@ -25,6 +26,33 @@ async function request(path, options = {}) {
         ...options.headers,
       },
     });
+
+    if (response.status === 401 && path !== '/auth/refresh' && !options._skipRefresh) {
+      const refreshToken = typeof window !== 'undefined' ? window.localStorage.getItem(AUTH_REFRESH_TOKEN_KEY) : null;
+      if (refreshToken) {
+        const refreshResponse = await fetch(`${API_BASE_URL}/auth/refresh`, {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+          signal: controller.signal,
+        });
+        if (refreshResponse.ok) {
+          const refreshed = await refreshResponse.json();
+          window.localStorage.setItem(AUTH_TOKEN_KEY, refreshed.token);
+          if (refreshed.refreshToken) window.localStorage.setItem(AUTH_REFRESH_TOKEN_KEY, refreshed.refreshToken);
+          response = await fetch(`${API_BASE_URL}${path}`, {
+            ...options,
+            signal: controller.signal,
+            headers: {
+              Accept: 'application/json',
+              ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+              Authorization: `Bearer ${refreshed.token}`,
+              ...options.headers,
+            },
+          });
+        }
+      }
+    }
   } catch (error) {
     if (error.name === 'AbortError') {
       throw new Error('A API demorou para responder. Tente novamente.');
@@ -37,9 +65,10 @@ async function request(path, options = {}) {
   if (!response.ok) {
     if (response.status === 401 && typeof window !== 'undefined') {
       window.localStorage.removeItem(AUTH_TOKEN_KEY);
+      window.localStorage.removeItem(AUTH_REFRESH_TOKEN_KEY);
       window.dispatchEvent(new CustomEvent('auth:unauthorized'));
     }
-    const contentType = response.headers.get('content-type') || '';
+      const contentType = response.headers.get('content-type') || '';
     let body = null;
     if (contentType.includes('application/json')) {
       try {
@@ -74,14 +103,42 @@ export const login = (payload) => post('/auth/login', payload);
 export const getCurrentUser = () => get('/auth/me');
 export const verifyEmail = (token) => post('/auth/verify-email', { token });
 export const resendVerification = (email) => post('/auth/resend-verification', { email });
+export const forgotPassword = (email) => post('/auth/forgot-password', { email });
+export const resetPassword = (token, password) => post('/auth/reset-password', { token, password });
+export const changePassword = (currentPassword, password) => post('/auth/change-password', { currentPassword, password });
+export const logoutSession = () => post('/auth/logout', {
+  refreshToken: typeof window !== 'undefined' ? window.localStorage.getItem(AUTH_REFRESH_TOKEN_KEY) : null,
+});
+export const logoutAllSessions = () => post('/auth/logout-all', {});
 export const getAdminUsers = () => get('/admin/users');
 export const updateUserRole = (id, role) => request(`/admin/users/${encodeURIComponent(id)}/role`, {
   method: 'PATCH',
   body: JSON.stringify({ role }),
 });
 export const getMembers = () => get('/members');
-export const createMember = (payload) => post('/members', payload);
-export const updateMember = (id, payload) => request(`/members/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) });
+export const createMember = (payload) => post('/members', {
+  name: payload.name ?? payload.fullName,
+  email: payload.email,
+  role: payload.role,
+  status: payload.status ?? 'Ativo',
+  birthDate: payload.birthDate,
+  address: payload.address,
+  phone: payload.phone,
+  lgpdAccepted: payload.lgpdAccepted === true || payload.lgpdAccepted === 'true',
+});
+export const updateMember = (id, payload) => request(`/members/${encodeURIComponent(id)}`, {
+  method: 'PUT',
+  body: JSON.stringify({
+    ...(payload.name !== undefined || payload.fullName !== undefined ? { name: payload.name ?? payload.fullName } : {}),
+    ...(payload.email !== undefined ? { email: payload.email } : {}),
+    ...(payload.role !== undefined ? { role: payload.role } : {}),
+    ...(payload.status !== undefined ? { status: payload.status } : {}),
+    ...(payload.birthDate !== undefined ? { birthDate: payload.birthDate } : {}),
+    ...(payload.address !== undefined ? { address: payload.address } : {}),
+    ...(payload.phone !== undefined ? { phone: payload.phone } : {}),
+    ...(payload.lgpdAccepted !== undefined ? { lgpdAccepted: payload.lgpdAccepted === true || payload.lgpdAccepted === 'true' } : {}),
+  }),
+});
 export const getEvents = () => get('/events');
 export const createEvent = (payload) => post('/events', payload);
 export const getRecentActivities = () => get('/activities');

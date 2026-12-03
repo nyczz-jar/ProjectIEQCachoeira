@@ -26,6 +26,16 @@ npm start
 
 A URL padrão da API é `https://backend-projectieqcachoeira.onrender.com`.
 
+## Migrações
+
+Antes de publicar uma versão nova do backend:
+
+```powershell
+Set-Location .\projectieqcachoeira
+npx prisma migrate deploy
+npx prisma generate
+```
+
 No Render, publique o frontend como Static Site a partir deste repositório, com `npm install && npm run build` como comando de build e `build` como diretório de publicação. O backend é publicado a partir do repositório `backend-projectieqcachoeira`, com `npm install && npm run build` e `npm start`.
 
 O cliente aguarda até 60 segundos pelas respostas da API (incluindo o tempo de inicialização do Render) e oferece uma ação para tentar novamente quando a conexão falha. O Dashboard carrega métricas, eventos e atividades recentes da rota `/dashboard/summary`; os dados financeiros, de triagem e oportunidades também são persistidos pela API.
