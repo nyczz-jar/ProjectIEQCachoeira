@@ -1995,6 +1995,92 @@
   overflow: hidden;
 }
 
+.moderation-queue {
+  margin-bottom: 16px;
+  padding: 18px;
+}
+
+.moderation-queue .panel-heading {
+  margin-bottom: 14px;
+}
+
+.moderation-queue-list {
+  display: grid;
+  gap: 10px;
+}
+
+.moderation-queue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px;
+  border: 1px solid #e9ede8;
+  border-radius: 8px;
+}
+
+.moderation-queue-item h3 {
+  margin: 8px 0 4px;
+  color: #36463d;
+  font-size: 13px;
+}
+
+.moderation-queue-item p {
+  margin: 0 0 5px;
+  color: #77847a;
+  font-size: 10px;
+}
+
+.moderation-queue-item small {
+  color: #91a096;
+  font-size: 9px;
+}
+
+.moderation-queue-actions,
+.registration-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.moderation-queue-actions .button,
+.registration-actions .button {
+  min-height: 32px;
+  font-size: 9px;
+}
+
+.registration-list {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.registration-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid #e9ede8;
+  border-radius: 8px;
+}
+
+.registration-list > li > div:first-child {
+  display: grid;
+  gap: 4px;
+}
+
+.registration-list > li > div:first-child > span:not(.status-badge) {
+  color: #87938b;
+  font-size: 9px;
+}
+
+.registration-list .status-badge {
+  width: fit-content;
+}
+
 .opportunity-toolbar {
   display: flex;
   min-height: 57px;
@@ -2215,6 +2301,13 @@
   font-size: 9px;
   font-weight: 650;
   cursor: pointer;
+}
+
+.course-card-content > .button {
+  width: 100%;
+  min-height: 32px;
+  margin-top: 7px;
+  font-size: 9px;
 }
 
 .job-list {

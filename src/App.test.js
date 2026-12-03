@@ -108,6 +108,9 @@ test('triage renders only API fields and never fixed CPF or responsible data', a
 test('member search supports Ctrl+K, Meta+K and Escape', async () => {
   await renderApp();
   fireEvent.click(screen.getByRole('link', { name: /membros/i }));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   const search = screen.getByRole('textbox', { name: /buscar membro/i });
   fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
   expect(search).toHaveFocus();
@@ -117,12 +120,31 @@ test('member search supports Ctrl+K, Meta+K and Escape', async () => {
   expect(search).not.toHaveFocus();
 });
 
+test('member search shortcut is blocked while a modal is open', async () => {
+  await renderApp();
+  fireEvent.click(screen.getByRole('link', { name: /membros/i }));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const search = screen.getByRole('textbox', { name: /buscar membro/i });
+  fireEvent.click(screen.getByRole('button', { name: /novo membro/i }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+  fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+  expect(search).not.toHaveFocus();
+  fireEvent.keyDown(document, { key: 'k', metaKey: true });
+  expect(search).not.toHaveFocus();
+});
+
 test('switches between courses and job listings', async () => {
   await renderApp();
   fireEvent.click(screen.getByRole('link', { name: /empregabilidade/i }));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   expect(screen.getByRole('heading', { name: /empregabilidade e cursos/i })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', { name: /vagas de emprego/i }));
-  expect(screen.getByText(/nenhuma vaga disponível/i)).toBeInTheDocument();
+  expect(await screen.findByText(/nenhuma vaga disponível/i)).toBeInTheDocument();
   await screen.findByText('Não foi possível conectar à API.', { exact: true });
 });
 
@@ -430,18 +452,52 @@ test('finance month navigation and category filter update the displayed transact
     fireEvent.click(screen.getByRole('link', { name: /financeiro/i }));
     await Promise.resolve();
   });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   expect(await screen.findByText('Oferta de domingo')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /filtrar/i }));
   fireEvent.change(screen.getByLabelText(/categoria/i), { target: { value: 'Manutenção' } });
   expect(screen.getByText('Materiais de limpeza')).toBeInTheDocument();
   expect(screen.queryByText('Oferta de domingo')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /próximo mês/i }));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   expect(screen.queryByText('Materiais de limpeza')).not.toBeInTheDocument();
+});
+
+test('finance defaults to the current month from the system clock', async () => {
+  await renderApp();
+  jest.useFakeTimers({ doNotFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick'] });
+  jest.setSystemTime(new Date('2026-04-15T12:00:00.000Z'));
+  mockAuthenticatedFetch((url) => {
+    if (new URL(url).pathname === '/finance/summary') return Promise.resolve(jsonResponse({ transactions: [] }));
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+
+  try {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('link', { name: /financeiro/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const request = global.fetch.mock.calls.find(([url]) => new URL(url).pathname === '/finance/summary');
+    expect(request).toBeDefined();
+    expect(new URL(request[0]).searchParams.get('month')).toBe('2026-04');
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test('finance form blocks zero, negative and three-decimal values before network', async () => {
   await renderApp();
   fireEvent.click(screen.getByRole('link', { name: /financeiro/i }));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   fireEvent.click(await screen.findByRole('button', { name: /nova movimentação/i }));
   fireEvent.change(screen.getByLabelText(/descrição/i), { target: { value: 'Teste' } });
   const amount = screen.getByLabelText(/valor \(r\$\)/i);
@@ -487,7 +543,10 @@ test('finance form persists a transaction through the API', async () => {
   fireEvent.click(screen.getByRole('button', { name: /nova movimentação/i }));
   fireEvent.change(screen.getByLabelText(/descrição/i), { target: { value: 'Oferta de domingo' } });
   fireEvent.change(screen.getByLabelText(/valor \(r\$\)/i), { target: { value: '120.50' } });
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^salvar$/i }));
+  await act(async () => {
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^salvar$/i }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 
   await screen.findByRole('button', { name: /nova movimentação/i });
   const request = global.fetch.mock.calls.find(([url, options]) => String(url).includes('/finance/transactions') && options.method === 'POST');
@@ -546,7 +605,10 @@ test('social triage form creates a member-linked case and persists status change
   fireEvent.change(screen.getByLabelText(/membro cadastrado/i), { target: { value: member.id } });
   fireEvent.change(screen.getByLabelText(/demanda relatada/i), { target: { value: 'Apoio alimentar' } });
   fireEvent.click(screen.getByRole('checkbox', { name: /dado sensível/i }));
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^salvar$/i }));
+  await act(async () => {
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^salvar$/i }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   const createRequest = global.fetch.mock.calls.find(([url, options]) => new URL(url).pathname === '/social-triage' && options.method === 'POST');
@@ -556,7 +618,10 @@ test('social triage form creates a member-linked case and persists status change
     statusEncaminhamento: 'Pendente',
   });
 
-  fireEvent.change(screen.getByLabelText(/atualizar status/i), { target: { value: 'Concluído' } });
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText(/atualizar status/i), { target: { value: 'Concluído' } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   await waitFor(() => expect(global.fetch.mock.calls.some(([url, options]) => new URL(url).pathname === '/social-triage/9' && options.method === 'PATCH')).toBe(true));
   const updateRequest = global.fetch.mock.calls.find(([url, options]) => new URL(url).pathname === '/social-triage/9' && options.method === 'PATCH');
   expect(JSON.parse(updateRequest[1].body)).toEqual({

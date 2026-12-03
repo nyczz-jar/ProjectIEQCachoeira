@@ -194,8 +194,14 @@ export const getFinanceSummary = (month, params = {}) => get(withQuery('/finance
 export const createFinancialTransaction = (payload) => post('/finance/transactions', payload);
 export const moderateCourse = (id, status, reason) => request(`/courses/${encodeURIComponent(id)}/moderation`, { method: 'PATCH', body: JSON.stringify({ status, reason }) });
 export const moderateJob = (id, status, reason) => request(`/jobs/${encodeURIComponent(id)}/moderation`, { method: 'PATCH', body: JSON.stringify({ status, reason }) });
+export const enrollEvent = (id) => post(`/events/${encodeURIComponent(id)}/enrollments`);
+export const getEventEnrollments = (id, params = {}) => get(withQuery(`/events/${encodeURIComponent(id)}/enrollments`, params));
+export const updateEventEnrollment = (eventId, enrollmentId, status, note) => request(`/events/${encodeURIComponent(eventId)}/enrollments/${encodeURIComponent(enrollmentId)}`, { method: 'PATCH', body: JSON.stringify({ status, ...(note !== undefined ? { note } : {}) }) });
+export const cancelEventEnrollment = (eventId, enrollmentId) => request(`/events/${encodeURIComponent(eventId)}/enrollments/${encodeURIComponent(enrollmentId)}`, { method: 'DELETE' });
 export const enrollCourse = (id, payload = {}) => post(`/courses/${encodeURIComponent(id)}/enrollments`, payload);
 export const enrollJob = (id, payload = {}) => post(`/jobs/${encodeURIComponent(id)}/applications`, payload);
 export const getCourseEnrollments = (id, params = {}) => get(withQuery(`/courses/${encodeURIComponent(id)}/enrollments`, params));
 export const updateCourseEnrollment = (courseId, enrollmentId, status, note) => request(`/courses/${encodeURIComponent(courseId)}/enrollments/${encodeURIComponent(enrollmentId)}`, { method: 'PATCH', body: JSON.stringify({ status, ...(note !== undefined ? { note } : {}) }) });
 export const cancelCourseEnrollment = (courseId, enrollmentId) => request(`/courses/${encodeURIComponent(courseId)}/enrollments/${encodeURIComponent(enrollmentId)}`, { method: 'DELETE' });
+export const getJobApplications = (id, params = {}) => get(withQuery(`/jobs/${encodeURIComponent(id)}/applications`, params));
+export const updateJobApplication = (jobId, applicationId, status, note) => request(`/jobs/${encodeURIComponent(jobId)}/applications/${encodeURIComponent(applicationId)}`, { method: 'PATCH', body: JSON.stringify({ status, ...(note !== undefined ? { note } : {}) }) });

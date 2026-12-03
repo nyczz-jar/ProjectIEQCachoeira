@@ -29,6 +29,17 @@ import {
   AUTH_REFRESH_TOKEN_KEY,
   logoutSession,
   getNotificationSummary,
+  moderateCourse,
+  moderateJob,
+  enrollEvent,
+  enrollCourse,
+  enrollJob,
+  getEventEnrollments,
+  getCourseEnrollments,
+  getJobApplications,
+  updateEventEnrollment,
+  updateCourseEnrollment,
+  updateJobApplication,
   forgotPassword,
   resetPassword,
   changePassword,
@@ -230,7 +241,7 @@ function Topbar({ title, onNavigate, setModal, onLogout, user }) {
         settings = {};
       }
       if (settings.emailNotifications === false) {
-        setNotifications([]);
+        setNotifications((current) => current.length ? [] : current);
         return;
       }
       try {
@@ -243,7 +254,7 @@ function Topbar({ title, onNavigate, setModal, onLogout, user }) {
         if (summary.scalesNext7Days > 0) items.push({ id: 'scales', title: 'Próximas escalas', detail: `${summary.scalesNext7Days} escalas nos próximos 7 dias.`, href: '/escalas', read: false });
         setNotifications(items);
       } catch (_error) {
-        if (active) setNotifications([]);
+        if (active) setNotifications((current) => current.length ? [] : current);
       }
     }
     loadNotifications();
@@ -378,6 +389,7 @@ function MembersPage({ setModal }) {
   useEffect(() => {
     function handleShortcut(event) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
         event.preventDefault();
         searchRef.current?.focus();
       }
@@ -544,29 +556,69 @@ function statusTone(value = '') {
   return 'gray';
 }
 
-function EmploymentPage({ setModal }) {
+function EmploymentPage({ setModal, user }) {
   const [tab, setTab] = useState('courses');
   const [statusFilter, setStatusFilter] = useState('Todos');
   const [filterOpen, setFilterOpen] = useState(false);
   const [courses, setCourses] = useState([]);
   const [jobs, setJobs] = useState([]);
+  const [pendingCourses, setPendingCourses] = useState([]);
+  const [pendingJobs, setPendingJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const isAdmin = user?.role === 'ADMIN';
   useEffect(() => {
     let active = true;
-    Promise.allSettled([getCourses(), getJobs()])
-      .then(([courseResult, jobResult]) => {
+    const requests = [getCourses(), getJobs()];
+    if (isAdmin) requests.push(getCourses({ status: 'Pendente' }), getJobs({ status: 'Pendente' }));
+    Promise.allSettled(requests)
+      .then((results) => {
         if (!active) return;
         const failures = [];
+        const [courseResult, jobResult, pendingCourseResult, pendingJobResult] = results;
         if (courseResult.status === 'fulfilled') setCourses(normaliseList(courseResult.value));
         else failures.push(courseResult.reason.message);
         if (jobResult.status === 'fulfilled') setJobs(normaliseList(jobResult.value));
         else failures.push(jobResult.reason.message);
+        if (pendingCourseResult?.status === 'fulfilled') setPendingCourses(normaliseList(pendingCourseResult.value));
+        else if (pendingCourseResult?.status === 'rejected') failures.push(pendingCourseResult.reason.message);
+        if (pendingJobResult?.status === 'fulfilled') setPendingJobs(normaliseList(pendingJobResult.value));
+        else if (pendingJobResult?.status === 'rejected') failures.push(pendingJobResult.reason.message);
         if (failures.length) setError(failures.join(' '));
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [isAdmin]);
+  async function reviewOpportunity(type, item, status) {
+    let reason;
+    if (status === 'Rejeitado') {
+      reason = window.prompt('Informe o motivo da rejeição:');
+      if (!reason?.trim()) return;
+    }
+    try {
+      const updated = type === 'course'
+        ? await moderateCourse(item.id, status, reason)
+        : await moderateJob(item.id, status, reason);
+      if (type === 'course') {
+        setPendingCourses((current) => current.filter((entry) => entry.id !== item.id));
+        if (status === 'Aprovado') setCourses((current) => [updated, ...current.filter((entry) => entry.id !== item.id)]);
+      } else {
+        setPendingJobs((current) => current.filter((entry) => entry.id !== item.id));
+        if (status === 'Aprovado') setJobs((current) => [updated, ...current.filter((entry) => entry.id !== item.id)]);
+      }
+    } catch (cause) {
+      setError(cause.message);
+    }
+  }
+  async function enroll(item, type) {
+    try {
+      await (type === 'course' ? enrollCourse(item.id) : enrollJob(item.id));
+      setError('');
+      window.alert(type === 'course' ? 'Inscrição enviada para análise.' : 'Candidatura enviada para análise.');
+    } catch (cause) {
+      setError(cause.message);
+    }
+  }
   async function saveCourse(values) {
     const payload = {
       title: values.title,
@@ -598,16 +650,66 @@ function EmploymentPage({ setModal }) {
       <ConnectionNotice error={error} onDismiss={() => setError('')} />
       <SectionHeading eyebrow="OPORTUNIDADES PARA CRESCER" title="Empregabilidade e Cursos" description="Conectando talentos a novas oportunidades de trabalho e aprendizado." action={<button className="button button-primary" type="button" onClick={() => setModal({ type: tab === 'courses' ? 'course' : 'job', title: tab === 'courses' ? 'Novo curso' : 'Nova vaga', onSave: tab === 'courses' ? saveCourse : saveJob })}><Icon name="plus" size={17} /> {tab === 'courses' ? 'Novo curso' : 'Nova vaga'}</button>} />
       <div className="employment-intro"><span className="employment-intro-icon"><Icon name="graduation" size={22} /></span><div><strong>Oportunidades que transformam histórias</strong><p>Encontre cursos e vagas preparados para fortalecer a comunidade.</p></div><div className="employment-stats"><span><strong>{jobs.length}</strong> vagas abertas</span><i /><span><strong>{courses.length}</strong> cursos locais</span></div></div>
+      {isAdmin && <section className="panel moderation-queue" aria-label="Fila de moderação">
+        <div className="panel-heading"><div><span className="eyebrow">REVISÃO ADMINISTRATIVA</span><h2>Fila de moderação <span className="case-total">{pendingCourses.length + pendingJobs.length}</span></h2></div></div>
+        {pendingCourses.length + pendingJobs.length === 0
+          ? <EmptyState title="Nenhuma proposta pendente" description="Novos cursos e vagas enviados pela comunidade aparecerão aqui." />
+          : <div className="moderation-queue-list">
+            {[...pendingCourses.map((item) => ({ ...item, moderationType: 'course' })), ...pendingJobs.map((item) => ({ ...item, moderationType: 'job' }))].map((item) => (
+              <article className="moderation-queue-item" key={`${item.moderationType}-${item.id}`}>
+                <div><StatusBadge tone="orange">Pendente</StatusBadge><h3>{item.title || item.name}</h3><p>{item.description}</p><small>{item.moderationType === 'course' ? 'Curso' : 'Vaga'}</small></div>
+                <div className="moderation-queue-actions">
+                  <button className="button button-primary" type="button" onClick={() => reviewOpportunity(item.moderationType, item, 'Aprovado')}>Aprovar</button>
+                  <button className="button button-secondary" type="button" onClick={() => reviewOpportunity(item.moderationType, item, 'Rejeitado')}>Rejeitar</button>
+                </div>
+              </article>
+            ))}
+          </div>}
+      </section>}
       <section className="panel opportunities-panel"><div className="opportunity-toolbar"><div className="opportunity-tabs" role="tablist" aria-label="Tipo de oportunidade"><button role="tab" aria-selected={tab === 'jobs'} className={`opportunity-tab${tab === 'jobs' ? ' active' : ''}`} type="button" onClick={() => setTab('jobs')}><Icon name="briefcase" size={17} />Vagas de emprego<span>{jobs.length}</span></button><button role="tab" aria-selected={tab === 'courses'} className={`opportunity-tab${tab === 'courses' ? ' active' : ''}`} type="button" onClick={() => setTab('courses')}><Icon name="graduation" size={17} />Cursos locais<span>{courses.length}</span></button></div><div className="popover-anchor"><button className="button button-filter" type="button" aria-expanded={filterOpen} onClick={() => setFilterOpen((open) => !open)}><Icon name="filter" size={16} /> Filtrar</button>{filterOpen && <div className="popover triage-filter-menu"><label className="form-label" htmlFor="opportunity-filter">Moderação</label><select id="opportunity-filter" className="modal-input" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>Todos</option><option>Aprovado</option><option>Pendente</option><option>Rejeitado</option></select></div>}</div></div>
         {loading && <LoadingState label="Buscando oportunidades..." />}
-        {visibleItems.length ? tab === 'courses' ? <div className="course-grid">{visibleCourses.map((course, index) => <article className="course-card" key={course.id || index}><div className={`course-art course-art-${course.color || ['green', 'blue', 'orange', 'rose'][index % 4]}`}><span className="course-symbol"><Icon name={course.icon || ['clipboard', 'grid', 'users', 'heart'][index % 4]} size={26} /></span><span className="course-art-dots">✦ &nbsp; ·</span><span className="course-category">{course.category || 'CURSO LOCAL'}</span></div><div className="course-card-content"><div className="course-card-top"><StatusBadge tone={(course.status || 'Aprovado').toLowerCase() === 'pendente' ? 'orange' : 'green'}>{course.status || 'Aprovado'}</StatusBadge><button className="icon-button" type="button" aria-label={`Detalhes de moderação de ${course.title}`} onClick={() => setModal({ type: 'moderation', title: 'Moderação do curso', item: course })}><Icon name="more" size={17} /></button></div><h3>{course.title || course.name || 'Curso da comunidade'}</h3><p>{course.description || 'Uma oportunidade de aprendizado e desenvolvimento para a nossa comunidade.'}</p><div className="course-date"><Icon name="calendar" size={15} />{course.dates || course.period || 'Inscrições abertas'}</div><button className="course-manage" type="button" onClick={() => setModal({ type: 'registrations', title: 'Inscrições do curso', item: course })}>Gerenciar inscrições <Icon name="arrowRight" size={15} /></button></div></article>)}</div> : <div className="job-list">{visibleJobs.map((job, index) => <article className="job-card" key={job.id || index}><span className={`job-icon job-${job.color || ['blue', 'orange', 'rose'][index % 3]}`}><Icon name="briefcase" size={20} /></span><div className="job-content"><span className="job-posted">{job.posted || 'Oportunidade aberta'}</span><h3>{job.title || job.name || 'Vaga de emprego'}</h3><p>{job.company || job.employer || 'Empresa parceira'}</p></div><span className="job-type">{job.status || 'Pendente'}</span><button className="button button-secondary" type="button" onClick={() => setModal({ type: 'registrations', title: 'Candidaturas da vaga', item: job })}>Gerenciar inscrições <Icon name="arrowRight" size={15} /></button></article>)}</div> : <EmptyState title={items.length ? 'Nenhum resultado para este filtro' : tab === 'courses' ? 'Nenhum curso disponível' : 'Nenhuma vaga disponível'} description="Altere o filtro ou cadastre uma nova oportunidade." />}
+        {visibleItems.length ? (
+          tab === 'courses' ? (
+            <div className="course-grid">
+              {visibleCourses.map((course, index) => (
+                <article className="course-card" key={course.id || index}>
+                  <div className={`course-art course-art-${course.color || ['green', 'blue', 'orange', 'rose'][index % 4]}`}>
+                    <span className="course-symbol"><Icon name={course.icon || ['clipboard', 'grid', 'users', 'heart'][index % 4]} size={26} /></span>
+                    <span className="course-art-dots">✦ &nbsp; ·</span>
+                    <span className="course-category">{course.category || 'CURSO LOCAL'}</span>
+                  </div>
+                  <div className="course-card-content">
+                    <div className="course-card-top"><StatusBadge tone={(course.status || 'Aprovado').toLowerCase() === 'pendente' ? 'orange' : 'green'}>{course.status || 'Aprovado'}</StatusBadge></div>
+                    <h3>{course.title || course.name || 'Curso da comunidade'}</h3>
+                    <p>{course.description || 'Uma oportunidade de aprendizado e desenvolvimento para a nossa comunidade.'}</p>
+                    <div className="course-date"><Icon name="calendar" size={15} />{course.dates || course.period || 'Inscrições abertas'}</div>
+                    {isAdmin && <button className="course-manage" type="button" onClick={() => setModal({ type: 'registrations', resource: 'course', title: 'Inscrições do curso', item: course })}>Gerenciar inscrições <Icon name="arrowRight" size={15} /></button>}
+                    {!isAdmin && <button className="button button-secondary" type="button" onClick={() => enroll(course, 'course')}>Inscrever-se</button>}
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="job-list">
+              {visibleJobs.map((job, index) => (
+                <article className="job-card" key={job.id || index}>
+                  <span className={`job-icon job-${job.color || ['blue', 'orange', 'rose'][index % 3]}`}><Icon name="briefcase" size={20} /></span>
+                  <div className="job-content"><span className="job-posted">{job.posted || 'Oportunidade aberta'}</span><h3>{job.title || job.name || 'Vaga de emprego'}</h3><p>{job.company || job.employer || 'Empresa parceira'}</p></div>
+                  <span className="job-type">{job.status || 'Pendente'}</span>
+                  {isAdmin && <button className="button button-secondary" type="button" onClick={() => setModal({ type: 'registrations', resource: 'job', title: 'Candidaturas da vaga', item: job })}>Gerenciar inscrições <Icon name="arrowRight" size={15} /></button>}
+                  {!isAdmin && <button className="button button-primary" type="button" onClick={() => enroll(job, 'job')}>Candidatar-se</button>}
+                </article>
+              ))}
+            </div>
+          )
+        ) : <EmptyState title={items.length ? 'Nenhum resultado para este filtro' : tab === 'courses' ? 'Nenhum curso disponível' : 'Nenhuma vaga disponível'} description="Altere o filtro ou cadastre uma nova oportunidade." />}
       </section>
       <div className="employment-footer"><span><Icon name="heart" size={16} />Cada oportunidade abre um novo caminho.</span><a href="/membros">Conheça a comunidade <Icon name="arrowRight" size={14} /></a></div>
     </>
   );
 }
 
-function EventsPage({ setModal }) {
+function EventsPage({ setModal, user }) {
   const [events, setEvents] = useState([]);
   const [month, setMonth] = useState(() => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), 1); });
   const [loading, setLoading] = useState(true);
@@ -629,7 +731,7 @@ function EventsPage({ setModal }) {
     const date = new Date(event.date);
     return !Number.isNaN(date.valueOf()) && date.getMonth() === month.getMonth() && date.getFullYear() === month.getFullYear();
   });
-  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="VIDA EM COMUNIDADE" title="Eventos" description="Celebrações, encontros e momentos especiais da nossa igreja." action={<button className="button button-primary" type="button" onClick={() => setModal({ type: 'event', title: 'Novo evento', onSave: saveEvent })}><Icon name="plus" size={17} /> Novo evento</button>} /><section className="panel calendar-panel"><div className="calendar-toolbar"><div><span className="eyebrow">AGENDA DA COMUNIDADE</span><h2>{monthTitle}</h2></div><div className="calendar-controls"><button className="icon-button" type="button" aria-label="Mês anterior" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))}><Icon name="chevronLeft" size={17} /></button><button className="button button-secondary" type="button" onClick={() => setMonth(new Date())}>Hoje</button><button className="icon-button" type="button" aria-label="Próximo mês" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))}><Icon name="chevronRight" size={17} /></button></div></div>{loading && <LoadingState />}{monthEvents.length ? <div className="full-event-list">{monthEvents.map((event, index) => <article className="full-event-row" key={event.id || index}><div className={`event-date event-${event.color || ['green', 'blue', 'orange'][index % 3]}`}><strong>{event.day || (event.date ? String(new Date(event.date).getDate()).padStart(2, '0') : ['12', '18', '25'][index % 3])}</strong><span>{event.month || new Intl.DateTimeFormat('pt-BR', { month: 'short' }).format(month).replace('.', '').toUpperCase()}</span></div><div className="full-event-main"><h3>{event.title || event.name || 'Evento da comunidade'}</h3><div><span><Icon name="clock" size={14} />{event.time || event.startTime || 'Domingo, 18h'}</span><span><Icon name="pin" size={14} />{event.location || 'Templo Principal'}</span></div></div><StatusBadge>Confirmado</StatusBadge><button className="icon-button" type="button" aria-label={`Detalhes de ${event.title || 'evento'}`} onClick={() => setModal({ type: 'eventDetails', title: 'Detalhes do evento', item: event })}><Icon name="more" size={18} /></button></article>)}</div> : <EmptyState title="Sua agenda está vazia" description="Adicione o primeiro evento da comunidade." />}</section></>;
+  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="VIDA EM COMUNIDADE" title="Eventos" description="Celebrações, encontros e momentos especiais da nossa igreja." action={user?.role === 'ADMIN' ? <button className="button button-primary" type="button" onClick={() => setModal({ type: 'event', title: 'Novo evento', onSave: saveEvent })}><Icon name="plus" size={17} /> Novo evento</button> : null} /><section className="panel calendar-panel"><div className="calendar-toolbar"><div><span className="eyebrow">AGENDA DA COMUNIDADE</span><h2>{monthTitle}</h2></div><div className="calendar-controls"><button className="icon-button" type="button" aria-label="Mês anterior" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))}><Icon name="chevronLeft" size={17} /></button><button className="button button-secondary" type="button" onClick={() => setMonth(new Date())}>Hoje</button><button className="icon-button" type="button" aria-label="Próximo mês" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))}><Icon name="chevronRight" size={17} /></button></div></div>{loading && <LoadingState />}{monthEvents.length ? <div className="full-event-list">{monthEvents.map((event, index) => <article className="full-event-row" key={event.id || index}><div className={`event-date event-${event.color || ['green', 'blue', 'orange'][index % 3]}`}><strong>{event.day || (event.date ? String(new Date(event.date).getDate()).padStart(2, '0') : ['12', '18', '25'][index % 3])}</strong><span>{event.month || new Intl.DateTimeFormat('pt-BR', { month: 'short' }).format(month).replace('.', '').toUpperCase()}</span></div><div className="full-event-main"><h3>{event.title || event.name || 'Evento da comunidade'}</h3><div><span><Icon name="clock" size={14} />{event.time || event.startTime || 'Domingo, 18h'}</span><span><Icon name="pin" size={14} />{event.location || 'Templo Principal'}</span></div></div><StatusBadge>Confirmado</StatusBadge><button className="icon-button" type="button" aria-label={`Detalhes de ${event.title || 'evento'}`} onClick={() => setModal({ type: 'eventDetails', title: 'Detalhes do evento', item: event, onEnroll: () => enrollEvent(event.id) })}><Icon name="more" size={18} /></button>{user?.role === 'ADMIN' && <button className="button button-secondary" type="button" onClick={() => setModal({ type: 'registrations', resource: 'event', title: 'Inscrições do evento', item: event })}>Inscrições</button>}</article>)}</div> : <EmptyState title="Sua agenda está vazia" description="Adicione o primeiro evento da comunidade." />}</section></>;
 }
 
 function ScalesPage({ setModal, onNavigate }) {
@@ -881,8 +983,58 @@ function AdminUsersPage({ user, onCurrentUserUpdate }) {
 function CreateModal({ modal, onClose }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [registrations, setRegistrations] = useState([]);
+  const [registrationsLoading, setRegistrationsLoading] = useState(false);
+  useEffect(() => {
+    if (modal?.type !== 'registrations') return undefined;
+    let active = true;
+    const fetchRegistrations = modal.resource === 'event'
+      ? getEventEnrollments(modal.item.id)
+      : modal.resource === 'job'
+        ? getJobApplications(modal.item.id)
+        : getCourseEnrollments(modal.item.id);
+    setRegistrationsLoading(true);
+    setRegistrations([]);
+    setError('');
+    fetchRegistrations
+      .then((result) => { if (active) setRegistrations(normaliseList(result)); })
+      .catch((cause) => { if (active) setError(cause.message); })
+      .finally(() => { if (active) setRegistrationsLoading(false); });
+    return () => { active = false; };
+  }, [modal?.type, modal?.resource, modal?.item?.id]);
   if (!modal) return null;
   const isReadOnly = ['registrations', 'eventDetails', 'activityList', 'caseHistory', 'caseDetails', 'moderation', 'profile'].includes(modal.type);
+  async function updateRegistration(record, status) {
+    setSaving(true);
+    setError('');
+    try {
+      const update = modal.resource === 'event'
+        ? updateEventEnrollment(modal.item.id, record.id, status)
+        : modal.resource === 'job'
+          ? updateJobApplication(modal.item.id, record.id, status)
+          : updateCourseEnrollment(modal.item.id, record.id, status);
+      const updated = await update;
+      setRegistrations((current) => current.map((item) => item.id === record.id ? { ...item, ...updated } : item));
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function submitEventEnrollment() {
+    setSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      await modal.onEnroll();
+      setMessage('Sua inscrição foi enviada para análise.');
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setSaving(false);
+    }
+  }
   async function submit(event) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget).entries());
@@ -933,16 +1085,22 @@ function CreateModal({ modal, onClose }) {
           <button className="icon-button" type="button" onClick={onClose} aria-label="Fechar"><Icon name="close" size={18} /></button>
         </div>
         {isReadOnly ? <div className="modal-readonly">
-          {modal.type === 'eventDetails' ? <><strong>{modal.item?.title || 'Evento da comunidade'}</strong><p>{modal.item?.date ? new Date(modal.item.date).toLocaleString('pt-BR') : 'Data a confirmar'} · {modal.item?.location || 'Local a confirmar'}</p></> :
+          {modal.type === 'eventDetails' ? <><strong>{modal.item?.title || 'Evento da comunidade'}</strong><p>{modal.item?.date ? new Date(modal.item.date).toLocaleString('pt-BR') : 'Data a confirmar'} · {modal.item?.location || 'Local a confirmar'}</p>{message && <p role="status">{message}</p>}{modal.onEnroll && <button className="button button-primary" type="button" disabled={saving} onClick={submitEventEnrollment}>{saving ? 'Enviando...' : 'Inscrever-se'}</button>}</> :
             modal.type === 'moderation' ? <><strong>{modal.item?.title || modal.item?.name || 'Oportunidade'}</strong><p>Status atual: {modal.item?.status || 'Pendente'}</p><p>O fluxo de aprovação precisa ser concluído pela liderança na API de empregabilidade.</p></> :
             modal.type === 'caseDetails' ? <><strong>{modal.item?.name || modal.item?.fullName || 'Assistido'}</strong><p>Status: {modal.item?.status || 'Pendente'}</p><p>{modal.item?.demand || modal.item?.description || 'Sem detalhes adicionais.'}</p><p>Este caso contém dados sensíveis. Compartilhe apenas com a equipe autorizada.</p></> :
               modal.type === 'caseHistory' ? (modal.cases || []).length ? <ul>{modal.cases.map((item, index) => <li key={item.id || index}>{item.name || item.fullName} — {item.status || 'Pendente'} ({item.time || item.createdAt || 'sem data'})</li>)}</ul> : <EmptyState title="Nenhum atendimento registrado" /> :
                 modal.type === 'activityList' ? (modal.activities || []).length ? <ul>{modal.activities.map((item, index) => <li key={item.id || index}>{item.title || item.description} — {item.time || item.createdAt || ''}</li>)}</ul> : <EmptyState title="Nenhuma atividade registrada" /> :
                   modal.type === 'profile' ? <><strong>{modal.user?.nome || 'Conta'}</strong><p>{modal.user?.email}</p><p>Perfil: {modal.user?.role || 'Membro'}</p></> :
-                  <>
+                  modal.type === 'registrations' ? <>
                     <p><strong>{modal.item?.title || 'Oportunidade'}</strong></p>
-                    {(modal.item?.registrations || modal.item?.applicants || []).length ? <ul>{(modal.item.registrations || modal.item.applicants).map((person, index) => <li key={person.id || index}>{person.name || person.fullName || person.email || 'Inscrito'}</li>)}</ul> : <EmptyState title="Nenhuma inscrição recebida" description="As inscrições aparecerão aqui quando estiverem disponíveis na API." />}
-                  </>}
+                    {registrationsLoading && <LoadingState label="Carregando inscrições..." />}
+                    {registrations.length ? <ul className="registration-list">{registrations.map((record) => {
+                      const status = record.status || 'Pendente';
+                      const person = record.user || {};
+                      return <li key={record.id}><div><strong>{person.nome || person.name || person.email || 'Inscrito'}</strong><span>{person.email || 'E-mail não informado'}</span><StatusBadge tone={statusTone(status)}>{status}</StatusBadge></div>{status === 'Pendente' && <div className="registration-actions"><button className="button button-primary" type="button" disabled={saving} onClick={() => updateRegistration(record, 'Confirmada')}>Aprovar</button><button className="button button-secondary" type="button" disabled={saving} onClick={() => updateRegistration(record, 'Rejeitada')}>Rejeitar</button></div>}</li>;
+                    })}</ul> : !registrationsLoading && <EmptyState title="Nenhuma inscrição recebida" description="As inscrições enviadas aparecerão aqui." />}
+                  </> : null}
+          {error && <p className="inline-message inline-error" role="alert">{error}</p>}
           <div className="modal-actions"><button className="button button-primary" type="button" onClick={onClose}>Fechar</button></div>
         </div> : <form onSubmit={submit}>
           {modal.type === 'member' && <>
@@ -1361,8 +1519,8 @@ function App() {
   if (path === '/') pageContent = <DashboardPage setModal={setModal} user={user} />;
   else if (path === '/membros') pageContent = <MembersPage setModal={setModal} />;
   else if (path === '/triagem' || path === '/triagem-social') pageContent = <TriagePage setModal={setModal} />;
-  else if (path === '/empregabilidade') pageContent = <EmploymentPage setModal={setModal} />;
-  else if (path === '/eventos') pageContent = <EventsPage setModal={setModal} />;
+  else if (path === '/empregabilidade') pageContent = <EmploymentPage setModal={setModal} user={user} />;
+  else if (path === '/eventos') pageContent = <EventsPage setModal={setModal} user={user} />;
   else if (path === '/escalas') pageContent = <ScalesPage setModal={setModal} onNavigate={navigate} />;
   else if (path === '/financeiro') pageContent = <FinancePage setModal={setModal} user={user} />;
   else if (path === '/usuarios-permissoes' && user?.role === 'ADMIN') {
