@@ -28,6 +28,7 @@ import {
   AUTH_TOKEN_KEY,
   AUTH_REFRESH_TOKEN_KEY,
   logoutSession,
+  getNotificationSummary,
 } from './services/api';
 
 export const TRIAGE_STATUSES = ['Pendente', 'Em Atendimento', 'Aguardando retorno', 'Encaminhado', 'Concluído'];
@@ -215,6 +216,31 @@ function Topbar({ title, onNavigate, setModal, onLogout, user }) {
   ]);
   const profileRef = useRef(null);
   const notificationsRef = useRef(null);
+  useEffect(() => {
+    let active = true;
+    async function loadNotifications() {
+      try {
+        const summary = await getNotificationSummary();
+        if (!active) return;
+        const items = [];
+        if (summary.triagesOpen > 0) items.push({ id: 'triages', title: 'Triagens sociais em aberto', detail: `${summary.triagesOpen} casos aguardam acompanhamento.`, href: '/triagem', read: false });
+        if (summary.coursesPending > 0) items.push({ id: 'courses', title: 'Cursos aguardando moderação', detail: `${summary.coursesPending} cursos pendentes.`, href: '/empregabilidade', read: false });
+        if (summary.jobsPending > 0) items.push({ id: 'jobs', title: 'Vagas aguardando moderação', detail: `${summary.jobsPending} vagas pendentes.`, href: '/empregabilidade', read: false });
+        if (summary.scalesNext7Days > 0) items.push({ id: 'scales', title: 'Próximas escalas', detail: `${summary.scalesNext7Days} escalas nos próximos 7 dias.`, href: '/escalas', read: false });
+        setNotifications(items);
+      } catch (_error) {
+        if (active) setNotifications([]);
+      }
+    }
+    loadNotifications();
+    const interval = window.setInterval(loadNotifications, 60000);
+    window.addEventListener('focus', loadNotifications);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', loadNotifications);
+    };
+  }, []);
   useClickOutside(profileRef, () => setProfileOpen(false));
   useClickOutside(notificationsRef, () => setNotificationsOpen(false));
   const unreadCount = notifications.filter((notification) => !notification.read).length;

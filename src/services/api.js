@@ -152,6 +152,7 @@ export const getEvents = (params = {}) => get(withQuery('/events', params));
 export const createEvent = (payload) => post('/events', payload);
 export const getRecentActivities = () => get('/activities');
 export const getDashboardSummary = () => get('/dashboard/summary');
+export const getNotificationSummary = () => get('/notifications/summary');
 export const getScales = (params = {}) => get(withQuery('/scales', params));
 export const createScale = (payload) => post('/scales', payload);
 export const getSocialCases = (params = {}) => request(withQuery('/social-triage', params)).catch((error) => {
@@ -188,3 +189,10 @@ export const createJob = (payload) => post('/jobs', {
 });
 export const getFinanceSummary = (month, params = {}) => get(withQuery('/finance/summary', { ...params, ...(month ? { month } : {}) }));
 export const createFinancialTransaction = (payload) => post('/finance/transactions', payload);
+export const moderateCourse = (id, status, reason) => request(`/courses/${encodeURIComponent(id)}/moderation`, { method: 'PATCH', body: JSON.stringify({ status, reason }) });
+export const moderateJob = (id, status, reason) => request(`/jobs/${encodeURIComponent(id)}/moderation`, { method: 'PATCH', body: JSON.stringify({ status, reason }) });
+export const enrollCourse = (id, payload = {}) => post(`/courses/${encodeURIComponent(id)}/enrollments`, payload);
+export const enrollJob = (id, payload = {}) => post(`/jobs/${encodeURIComponent(id)}/applications`, payload);
+export const getCourseEnrollments = (id, params = {}) => get(withQuery(`/courses/${encodeURIComponent(id)}/enrollments`, params));
+export const updateCourseEnrollment = (courseId, enrollmentId, status, note) => request(`/courses/${encodeURIComponent(courseId)}/enrollments/${encodeURIComponent(enrollmentId)}`, { method: 'PATCH', body: JSON.stringify({ status, ...(note !== undefined ? { note } : {}) }) });
+export const cancelCourseEnrollment = (courseId, enrollmentId) => request(`/courses/${encodeURIComponent(courseId)}/enrollments/${encodeURIComponent(enrollmentId)}`, { method: 'DELETE' });
