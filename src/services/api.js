@@ -217,6 +217,7 @@ export const moderateCourse = (id, status, reason) => request(`/courses/${encode
 export const moderateJob = (id, status, reason) => request(`/jobs/${encodeURIComponent(id)}/moderation`, { method: 'PATCH', body: JSON.stringify({ status, reason }) });
 export const enrollEvent = (id) => post(`/events/${encodeURIComponent(id)}/enrollments`);
 export const getEventEnrollments = (id, params = {}) => get(withQuery(`/events/${encodeURIComponent(id)}/enrollments`, params));
+export const getMyEnrollments = () => get('/me/enrollments');
 export const updateEventEnrollment = (eventId, enrollmentId, status, note) => request(`/events/${encodeURIComponent(eventId)}/enrollments/${encodeURIComponent(enrollmentId)}`, { method: 'PATCH', body: JSON.stringify({ status, ...(note !== undefined ? { note } : {}) }) });
 export const cancelEventEnrollment = (eventId, enrollmentId) => request(`/events/${encodeURIComponent(eventId)}/enrollments/${encodeURIComponent(enrollmentId)}`, { method: 'DELETE' });
 export const enrollCourse = (id, payload = {}) => post(`/courses/${encodeURIComponent(id)}/enrollments`, payload);

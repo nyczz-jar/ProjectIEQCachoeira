@@ -217,6 +217,7 @@ test('authors can edit and cancel their own pending proposals', async () => {
   const memberUser = { id: 'member-user', nome: 'Membro Teste', email: 'member@example.com', role: 'Membro' };
   mockAuthenticatedFetch((url, options = {}) => {
     const path = new URL(url).pathname;
+    if (path === '/me/enrollments') return Promise.resolve(jsonResponse({ courses: [], events: [] }));
     if (path === '/courses') return Promise.resolve(jsonResponse([{ id: 2, title: 'Curso do autor', description: 'Descrição inicial', category: 'Tecnologia', status: 'Pendente', canEdit: true }]));
     if (path === '/jobs') return Promise.resolve(jsonResponse([{ id: 3, title: 'Vaga do autor', description: 'Descrição inicial', requirements: 'Experiência', status: 'Pendente', canEdit: true }]));
     if (path === '/courses/2' && options.method === 'PUT') {
@@ -259,6 +260,7 @@ test('members can cancel course and event registrations after enrolling', async 
   const event = { id: 'event-1', title: 'Culto teste', date: new Date().toISOString(), location: 'Templo' };
   mockAuthenticatedFetch((url, options = {}) => {
     const path = new URL(url).pathname;
+    if (path === '/me/enrollments') return Promise.resolve(jsonResponse({ courses: [], events: [] }));
     if (path === '/courses') return Promise.resolve(jsonResponse([{ id: 1, title: 'Curso aprovado', description: 'Descrição', status: 'Aprovado' }]));
     if (path === '/jobs') return Promise.resolve(jsonResponse([]));
     if (path === '/events') return Promise.resolve(jsonResponse([event]));
@@ -287,6 +289,40 @@ test('members can cancel course and event registrations after enrolling', async 
   expect(await within(dialog).findByText('Sua inscrição foi cancelada.')).toBeInTheDocument();
   expect(global.fetch.mock.calls.some(([url, options]) => new URL(url).pathname === '/events/event-1/enrollments/51' && options.method === 'DELETE')).toBe(true);
   alert.mockRestore();
+});
+
+test('members can cancel existing course and event registrations after reloading', async () => {
+  const memberUser = { id: 'member-user', nome: 'Membro Teste', email: 'member@example.com', role: 'Membro' };
+  const event = { id: 'event-1', title: 'Culto teste', date: new Date().toISOString(), location: 'Templo' };
+  mockAuthenticatedFetch((url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === '/me/enrollments') {
+      return Promise.resolve(jsonResponse({
+        courses: [{ id: 61, courseId: 1, status: 'Pendente' }],
+        events: [{ id: 71, eventId: 'event-1', status: 'Confirmada' }],
+      }));
+    }
+    if (path === '/courses') return Promise.resolve(jsonResponse([{ id: 1, title: 'Curso aprovado', description: 'Descrição', status: 'Aprovado' }]));
+    if (path === '/jobs') return Promise.resolve(jsonResponse([]));
+    if (path === '/events') return Promise.resolve(jsonResponse([event]));
+    if (path === '/courses/1/enrollments/61' && options.method === 'DELETE') return Promise.resolve(jsonResponse(null, 204));
+    if (path === '/events/event-1/enrollments/71' && options.method === 'DELETE') return Promise.resolve(jsonResponse(null, 204));
+    return Promise.reject(new Error(`Unexpected request: ${path}`));
+  }, memberUser);
+
+  await renderApp();
+  fireEvent.click(screen.getByRole('link', { name: /empregabilidade/i }));
+  const courseCard = (await screen.findByText('Curso aprovado')).closest('article');
+  fireEvent.click(await within(courseCard).findByRole('button', { name: 'Cancelar inscrição' }));
+  expect(global.fetch.mock.calls.some(([url, options]) => new URL(url).pathname === '/courses/1/enrollments/61' && options.method === 'DELETE')).toBe(true);
+
+  fireEvent.click(screen.getByRole('link', { name: /eventos/i }));
+  const eventRow = (await screen.findByText('Culto teste')).closest('article');
+  fireEvent.click(within(eventRow).getByRole('button', { name: /detalhes de culto teste/i }));
+  const dialog = await screen.findByRole('dialog', { name: /detalhes do evento/i });
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'Cancelar inscrição' }));
+  expect(await within(dialog).findByText('Sua inscrição foi cancelada.')).toBeInTheDocument();
+  expect(global.fetch.mock.calls.some(([url, options]) => new URL(url).pathname === '/events/event-1/enrollments/71' && options.method === 'DELETE')).toBe(true);
 });
 
 test('opens a notification and navigates to its related page', async () => {

@@ -42,6 +42,7 @@ import {
   enrollJob,
   getEventEnrollments,
   getCourseEnrollments,
+  getMyEnrollments,
   getJobApplications,
   updateEventEnrollment,
   updateCourseEnrollment,
@@ -323,7 +324,6 @@ function DashboardPage({ setModal, user }) {
     const created = await createEvent(values);
     setEvents((current) => [{ ...values, ...(created || {}), id: created?.id || Date.now() }, ...current]);
   }
-
   const metrics = [
     { icon: 'users', label: 'Membros ativos', value: summary?.membrosAtivos, change: 'Membros com status ativo', color: 'green' },
     { icon: 'calendar', label: 'Eventos este mês', value: summary?.eventosMes, change: 'Eventos agendados neste mês', color: 'blue' },
@@ -578,19 +578,30 @@ function EmploymentPage({ setModal, user }) {
     let active = true;
     const requests = [getCourses(), getJobs()];
     if (isAdmin) requests.push(getCourses({ status: 'Pendente' }), getJobs({ status: 'Pendente' }));
+    else requests.push(getMyEnrollments());
     Promise.allSettled(requests)
       .then((results) => {
         if (!active) return;
         const failures = [];
-        const [courseResult, jobResult, pendingCourseResult, pendingJobResult] = results;
+        const [courseResult, jobResult, thirdResult, fourthResult] = results;
         if (courseResult.status === 'fulfilled') setCourses(normaliseList(courseResult.value));
         else failures.push(courseResult.reason.message);
         if (jobResult.status === 'fulfilled') setJobs(normaliseList(jobResult.value));
         else failures.push(jobResult.reason.message);
-        if (pendingCourseResult?.status === 'fulfilled') setPendingCourses(normaliseList(pendingCourseResult.value));
-        else if (pendingCourseResult?.status === 'rejected') failures.push(pendingCourseResult.reason.message);
-        if (pendingJobResult?.status === 'fulfilled') setPendingJobs(normaliseList(pendingJobResult.value));
-        else if (pendingJobResult?.status === 'rejected') failures.push(pendingJobResult.reason.message);
+        if (isAdmin) {
+          if (thirdResult?.status === 'fulfilled') setPendingCourses(normaliseList(thirdResult.value));
+          else if (thirdResult?.status === 'rejected') failures.push(thirdResult.reason.message);
+          if (fourthResult?.status === 'fulfilled') setPendingJobs(normaliseList(fourthResult.value));
+          else if (fourthResult?.status === 'rejected') failures.push(fourthResult.reason.message);
+        } else if (thirdResult?.status === 'fulfilled') {
+          const enrollments = thirdResult.value?.courses || [];
+          setUserEnrollments(Object.fromEntries(enrollments.map((enrollment) => [
+            enrollment.courseId,
+            { id: enrollment.id, status: enrollment.status },
+          ])));
+        } else if (thirdResult?.status === 'rejected') {
+          failures.push(thirdResult.reason.message);
+        }
         if (failures.length) setError(failures.join(' '));
       })
       .finally(() => { if (active) setLoading(false); });
@@ -620,7 +631,9 @@ function EmploymentPage({ setModal, user }) {
   async function enroll(item, type) {
     try {
       const enrollment = await (type === 'course' ? enrollCourse(item.id) : enrollJob(item.id));
-      if (type === 'course' && enrollment?.id) setUserEnrollments((current) => ({ ...current, [item.id]: enrollment.id }));
+      if (type === 'course' && enrollment?.id) {
+        setUserEnrollments((current) => ({ ...current, [item.id]: { id: enrollment.id, status: enrollment.status } }));
+      }
       setError('');
       window.alert(type === 'course' ? 'Inscrição enviada para análise.' : 'Candidatura enviada para análise.');
     } catch (cause) {
@@ -628,15 +641,14 @@ function EmploymentPage({ setModal, user }) {
     }
   }
   async function cancelCourseRegistration(course) {
-    const enrollmentId = userEnrollments[course.id];
-    if (!enrollmentId) return;
+    const enrollment = userEnrollments[course.id];
+    if (!enrollment?.id) return;
     try {
-      await cancelCourseEnrollment(course.id, enrollmentId);
-      setUserEnrollments((current) => {
-        const next = { ...current };
-        delete next[course.id];
-        return next;
-      });
+      await cancelCourseEnrollment(course.id, enrollment.id);
+      setUserEnrollments((current) => ({
+        ...current,
+        [course.id]: { ...current[course.id], status: 'Cancelada' },
+      }));
     } catch (cause) {
       setError(cause.message);
     }
@@ -732,7 +744,9 @@ function EmploymentPage({ setModal, user }) {
                     {isAdmin && <button className="course-manage" type="button" onClick={() => setModal({ type: 'registrations', resource: 'course', title: 'Inscrições do curso', item: course })}>Gerenciar inscrições <Icon name="arrowRight" size={15} /></button>}
                     {!isAdmin && course.canEdit && <div className="proposal-actions"><button className="button button-secondary" type="button" onClick={() => setModal({ type: 'course', title: 'Editar proposta de curso', initialValues: course, onSave: (values) => saveCourse({ ...values, id: course.id }) })}>Editar proposta</button><button className="button button-secondary" type="button" onClick={() => cancelProposal('course', course)}>Cancelar proposta</button></div>}
                     {!isAdmin && course.status === 'Aprovado' && (userEnrollments[course.id]
-                      ? <button className="button button-secondary" type="button" onClick={() => cancelCourseRegistration(course)}>Cancelar inscrição</button>
+                      ? userEnrollments[course.id].status === 'Cancelada'
+                        ? <StatusBadge>Inscrição cancelada</StatusBadge>
+                        : <button className="button button-secondary" type="button" onClick={() => cancelCourseRegistration(course)}>Cancelar inscrição</button>
                       : <button className="button button-secondary" type="button" onClick={() => enroll(course, 'course')}>Inscrever-se</button>)}
                   </div>
                 </article>
@@ -761,19 +775,50 @@ function EmploymentPage({ setModal, user }) {
 
 function EventsPage({ setModal, user }) {
   const [events, setEvents] = useState([]);
+  const [userEnrollments, setUserEnrollments] = useState({});
   const [month, setMonth] = useState(() => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), 1); });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    getEvents().then((data) => { if (active) setEvents(normaliseList(data)); })
-      .catch((cause) => { if (active) setError(cause.message); })
-      .finally(() => { if (active) setLoading(false); });
+    const requests = [getEvents()];
+    if (user?.role !== 'ADMIN') requests.push(getMyEnrollments());
+    Promise.allSettled(requests).then(([eventsResult, enrollmentsResult]) => {
+      if (!active) return;
+      const failures = [];
+      if (eventsResult.status === 'fulfilled') setEvents(normaliseList(eventsResult.value));
+      else failures.push(eventsResult.reason.message);
+      if (enrollmentsResult?.status === 'fulfilled') {
+        setUserEnrollments(Object.fromEntries((enrollmentsResult.value?.events || []).map((enrollment) => [
+          enrollment.eventId,
+          { id: enrollment.id, status: enrollment.status },
+        ])));
+      } else if (enrollmentsResult?.status === 'rejected') failures.push(enrollmentsResult.reason.message);
+      if (failures.length) setError(failures.join(' '));
+      setLoading(false);
+    });
     return () => { active = false; };
-  }, []);
+  }, [user?.role]);
   async function saveEvent(values) {
     const created = await createEvent(values);
     setEvents((current) => [{ ...values, ...(created || {}), id: created?.id || Date.now() }, ...current]);
+  }
+  function openEventDetails(event) {
+    setModal({
+      type: 'eventDetails',
+      title: 'Detalhes do evento',
+      item: event,
+      initialEnrollment: userEnrollments[event.id] || null,
+      onEnroll: async () => {
+        const enrollment = await enrollEvent(event.id);
+        setUserEnrollments((current) => ({ ...current, [event.id]: { id: enrollment.id, status: enrollment.status } }));
+        return enrollment;
+      },
+      onCancelEnrollment: async (enrollmentId) => {
+        await cancelEventEnrollment(event.id, enrollmentId);
+        setUserEnrollments((current) => ({ ...current, [event.id]: { ...current[event.id], status: 'Cancelada' } }));
+      },
+    });
   }
   const monthTitle = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(month);
   const monthEvents = events.filter((event) => {
@@ -781,7 +826,41 @@ function EventsPage({ setModal, user }) {
     const date = new Date(event.date);
     return !Number.isNaN(date.valueOf()) && date.getMonth() === month.getMonth() && date.getFullYear() === month.getFullYear();
   });
-  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="VIDA EM COMUNIDADE" title="Eventos" description="Celebrações, encontros e momentos especiais da nossa igreja." action={user?.role === 'ADMIN' ? <button className="button button-primary" type="button" onClick={() => setModal({ type: 'event', title: 'Novo evento', onSave: saveEvent })}><Icon name="plus" size={17} /> Novo evento</button> : null} /><section className="panel calendar-panel"><div className="calendar-toolbar"><div><span className="eyebrow">AGENDA DA COMUNIDADE</span><h2>{monthTitle}</h2></div><div className="calendar-controls"><button className="icon-button" type="button" aria-label="Mês anterior" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))}><Icon name="chevronLeft" size={17} /></button><button className="button button-secondary" type="button" onClick={() => setMonth(new Date())}>Hoje</button><button className="icon-button" type="button" aria-label="Próximo mês" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))}><Icon name="chevronRight" size={17} /></button></div></div>{loading && <LoadingState />}{monthEvents.length ? <div className="full-event-list">{monthEvents.map((event, index) => <article className="full-event-row" key={event.id || index}><div className={`event-date event-${event.color || ['green', 'blue', 'orange'][index % 3]}`}><strong>{event.day || (event.date ? String(new Date(event.date).getDate()).padStart(2, '0') : ['12', '18', '25'][index % 3])}</strong><span>{event.month || new Intl.DateTimeFormat('pt-BR', { month: 'short' }).format(month).replace('.', '').toUpperCase()}</span></div><div className="full-event-main"><h3>{event.title || event.name || 'Evento da comunidade'}</h3><div><span><Icon name="clock" size={14} />{event.time || event.startTime || 'Domingo, 18h'}</span><span><Icon name="pin" size={14} />{event.location || 'Templo Principal'}</span></div></div><StatusBadge>Confirmado</StatusBadge><button className="icon-button" type="button" aria-label={`Detalhes de ${event.title || 'evento'}`} onClick={() => setModal({ type: 'eventDetails', title: 'Detalhes do evento', item: event, onEnroll: () => enrollEvent(event.id), onCancelEnrollment: (enrollmentId) => cancelEventEnrollment(event.id, enrollmentId) })}><Icon name="more" size={18} /></button>{user?.role === 'ADMIN' && <button className="button button-secondary" type="button" onClick={() => setModal({ type: 'registrations', resource: 'event', title: 'Inscrições do evento', item: event })}>Inscrições</button>}</article>)}</div> : <EmptyState title="Sua agenda está vazia" description="Adicione o primeiro evento da comunidade." />}</section></>;
+  return <>
+    <ConnectionNotice error={error} onDismiss={() => setError('')} />
+    <SectionHeading
+      eyebrow="VIDA EM COMUNIDADE"
+      title="Eventos"
+      description="Celebrações, encontros e momentos especiais da nossa igreja."
+      action={user?.role === 'ADMIN' ? <button className="button button-primary" type="button" onClick={() => setModal({ type: 'event', title: 'Novo evento', onSave: saveEvent })}><Icon name="plus" size={17} /> Novo evento</button> : null}
+    />
+    <section className="panel calendar-panel">
+      <div className="calendar-toolbar">
+        <div><span className="eyebrow">AGENDA DA COMUNIDADE</span><h2>{monthTitle}</h2></div>
+        <div className="calendar-controls">
+          <button className="icon-button" type="button" aria-label="Mês anterior" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))}><Icon name="chevronLeft" size={17} /></button>
+          <button className="button button-secondary" type="button" onClick={() => setMonth(new Date())}>Hoje</button>
+          <button className="icon-button" type="button" aria-label="Próximo mês" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))}><Icon name="chevronRight" size={17} /></button>
+        </div>
+      </div>
+      {loading && <LoadingState />}
+      {monthEvents.length ? <div className="full-event-list">{monthEvents.map((event, index) => (
+        <article className="full-event-row" key={event.id || index}>
+          <div className={`event-date event-${event.color || ['green', 'blue', 'orange'][index % 3]}`}>
+            <strong>{event.day || (event.date ? String(new Date(event.date).getDate()).padStart(2, '0') : ['12', '18', '25'][index % 3])}</strong>
+            <span>{event.month || new Intl.DateTimeFormat('pt-BR', { month: 'short' }).format(month).replace('.', '').toUpperCase()}</span>
+          </div>
+          <div className="full-event-main">
+            <h3>{event.title || event.name || 'Evento da comunidade'}</h3>
+            <div><span><Icon name="clock" size={14} />{event.time || event.startTime || 'Domingo, 18h'}</span><span><Icon name="pin" size={14} />{event.location || 'Templo Principal'}</span></div>
+          </div>
+          <StatusBadge>Confirmado</StatusBadge>
+          <button className="icon-button" type="button" aria-label={`Detalhes de ${event.title || 'evento'}`} onClick={() => openEventDetails(event)}><Icon name="more" size={18} /></button>
+          {user?.role === 'ADMIN' && <button className="button button-secondary" type="button" onClick={() => setModal({ type: 'registrations', resource: 'event', title: 'Inscrições do evento', item: event })}>Inscrições</button>}
+        </article>
+      ))}</div> : <EmptyState title="Sua agenda está vazia" description="Adicione o primeiro evento da comunidade." />}
+    </section>
+  </>;
 }
 
 function ScalesPage({ setModal, onNavigate }) {
@@ -1038,6 +1117,11 @@ function CreateModal({ modal, onClose }) {
   const [registrations, setRegistrations] = useState([]);
   const [registrationsLoading, setRegistrationsLoading] = useState(false);
   useEffect(() => {
+    setEventEnrollment(modal?.type === 'eventDetails' ? modal.initialEnrollment || null : null);
+    setError('');
+    setMessage('');
+  }, [modal]);
+  useEffect(() => {
     if (modal?.type !== 'registrations') return undefined;
     let active = true;
     const fetchRegistrations = modal.resource === 'event'
@@ -1093,7 +1177,7 @@ function CreateModal({ modal, onClose }) {
     setError('');
     try {
       await modal.onCancelEnrollment(eventEnrollment.id);
-      setEventEnrollment(null);
+      setEventEnrollment((current) => ({ ...current, status: 'Cancelada' }));
       setMessage('Sua inscrição foi cancelada.');
     } catch (cause) {
       setError(cause.message);
@@ -1156,7 +1240,7 @@ function CreateModal({ modal, onClose }) {
             <p>{modal.item?.date ? new Date(modal.item.date).toLocaleString('pt-BR') : 'Data a confirmar'} · {modal.item?.location || 'Local a confirmar'}</p>
             {message && <p role="status">{message}</p>}
             {modal.onEnroll && !eventEnrollment && <button className="button button-primary" type="button" disabled={saving} onClick={submitEventEnrollment}>{saving ? 'Enviando...' : 'Inscrever-se'}</button>}
-            {eventEnrollment && <button className="button button-secondary" type="button" disabled={saving} onClick={cancelEventRegistration}>{saving ? 'Cancelando...' : 'Cancelar inscrição'}</button>}
+            {eventEnrollment?.status !== 'Cancelada' && eventEnrollment && <button className="button button-secondary" type="button" disabled={saving} onClick={cancelEventRegistration}>{saving ? 'Cancelando...' : 'Cancelar inscrição'}</button>}
           </> :
             modal.type === 'moderation' ? <><strong>{modal.item?.title || modal.item?.name || 'Oportunidade'}</strong><p>Status atual: {modal.item?.status || 'Pendente'}</p><p>O fluxo de aprovação precisa ser concluído pela liderança na API de empregabilidade.</p></> :
             modal.type === 'caseDetails' ? <><strong>{modal.item?.name || modal.item?.fullName || 'Assistido'}</strong><p>Status: {modal.item?.status || 'Pendente'}</p><p>{modal.item?.demand || modal.item?.description || 'Sem detalhes adicionais.'}</p><p>Este caso contém dados sensíveis. Compartilhe apenas com a equipe autorizada.</p></> :
