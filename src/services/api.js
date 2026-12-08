@@ -11,18 +11,20 @@ function getAuthToken() {
   return typeof window !== 'undefined' ? window.localStorage.getItem(AUTH_TOKEN_KEY) : null;
 }
 
-async function request(path, options = {}) {
+async function request(path, options = {}, responseType = 'json') {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let response;
   const token = getAuthToken();
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const requestContentType = options.body && !isFormData ? { 'Content-Type': 'application/json' } : {};
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       ...options,
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...requestContentType,
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...options.headers,
       },
@@ -48,7 +50,7 @@ async function request(path, options = {}) {
             signal: controller.signal,
             headers: {
               Accept: 'application/json',
-              ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+              ...requestContentType,
               Authorization: `Bearer ${refreshed.token}`,
               ...options.headers,
             },
@@ -89,8 +91,9 @@ async function request(path, options = {}) {
   }
 
   if (response.status === 204) return null;
-  const contentType = response.headers.get('content-type') || '';
-  return contentType.includes('application/json') ? response.json() : null;
+  if (responseType === 'blob') return response.blob();
+  const responseContentType = response.headers.get('content-type') || '';
+  return responseContentType.includes('application/json') ? response.json() : null;
 }
 
 function get(path) {
@@ -213,6 +216,24 @@ export const updateJob = (id, payload) => request(`/jobs/${encodeURIComponent(id
 export const cancelJob = (id) => request(`/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const getFinanceSummary = (month, params = {}) => get(withQuery('/finance/summary', { ...params, ...(month ? { month } : {}) }));
 export const createFinancialTransaction = (payload) => post('/finance/transactions', payload);
+export const getCultoMedia = () => get('/midia');
+export const createCultoMedia = (payload) => request('/midia', {
+  method: 'POST',
+  body: payload,
+});
+export const updateCultoMedia = (id, payload) => {
+  const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+  return request(`/midia/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: isFormData ? payload : JSON.stringify(payload),
+  });
+};
+export const reorderCultoMedia = (orderedIds) => request('/midia/reordenar', {
+  method: 'PATCH',
+  body: JSON.stringify({ orderedIds }),
+});
+export const deleteCultoMedia = (id) => request(`/midia/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const downloadCultoMediaPackage = () => request('/midia/pacote-zip', {}, 'blob');
 export const moderateCourse = (id, status, reason) => request(`/courses/${encodeURIComponent(id)}/moderation`, { method: 'PATCH', body: JSON.stringify({ status, reason }) });
 export const moderateJob = (id, status, reason) => request(`/jobs/${encodeURIComponent(id)}/moderation`, { method: 'PATCH', body: JSON.stringify({ status, reason }) });
 export const enrollEvent = (id) => post(`/events/${encodeURIComponent(id)}/enrollments`);

@@ -4,14 +4,17 @@ import App from './App';
 import { AUTH_TOKEN_KEY } from './services/api';
 
 const originalFetch = global.fetch;
+const originalCreateObjectURL = URL.createObjectURL;
+const originalRevokeObjectURL = URL.revokeObjectURL;
 const authenticatedUser = { id: 'user-1', nome: 'Usuário Teste', email: 'user@example.com', role: 'ADMIN' };
 
 function jsonResponse(body, status = 200) {
   return {
     ok: status >= 200 && status < 300,
     status,
-    headers: { get: () => 'application/json' },
+    headers: { get: (name) => name === 'content-type' ? 'application/json' : null },
     json: async () => body,
+    blob: async () => body,
   };
 }
 
@@ -37,6 +40,10 @@ beforeEach(() => {
 afterEach(() => {
   window.localStorage.clear();
   global.fetch = originalFetch;
+  if (originalCreateObjectURL) URL.createObjectURL = originalCreateObjectURL;
+  else delete URL.createObjectURL;
+  if (originalRevokeObjectURL) URL.revokeObjectURL = originalRevokeObjectURL;
+  else delete URL.revokeObjectURL;
 });
 
 test('renders the IEQ Cachoeira dashboard and fixed navigation', async () => {
@@ -105,19 +112,17 @@ test('triage renders only API fields and never fixed CPF or responsible data', a
   expect(screen.queryByText(/CPF|Pr\. Carlos|tempo de membro/i)).not.toBeInTheDocument();
 });
 
-test('member search supports Ctrl+K, Meta+K and Escape', async () => {
+test('Ctrl+K and Meta+K open the global command palette', async () => {
   await renderApp();
-  fireEvent.click(screen.getByRole('link', { name: /membros/i }));
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  const search = screen.getByRole('textbox', { name: /buscar membro/i });
   fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
-  expect(search).toHaveFocus();
-  fireEvent.keyDown(document, { key: 'k', metaKey: true });
-  expect(search).toHaveFocus();
+  expect(screen.getByRole('dialog', { name: /paleta de comandos/i })).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: /buscar página/i })).toHaveFocus();
   fireEvent.keyDown(document, { key: 'Escape' });
-  expect(search).not.toHaveFocus();
+  expect(screen.queryByRole('dialog', { name: /paleta de comandos/i })).not.toBeInTheDocument();
+  fireEvent.keyDown(document, { key: 'k', metaKey: true });
+  expect(screen.getByRole('dialog', { name: /paleta de comandos/i })).toBeInTheDocument();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.queryByRole('dialog', { name: /paleta de comandos/i })).not.toBeInTheDocument();
 });
 
 test('member search shortcut is blocked while a modal is open', async () => {
@@ -126,14 +131,13 @@ test('member search shortcut is blocked while a modal is open', async () => {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  const search = screen.getByRole('textbox', { name: /buscar membro/i });
   fireEvent.click(screen.getByRole('button', { name: /novo membro/i }));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
 
   fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
-  expect(search).not.toHaveFocus();
+  expect(screen.queryByRole('dialog', { name: /paleta de comandos/i })).not.toBeInTheDocument();
   fireEvent.keyDown(document, { key: 'k', metaKey: true });
-  expect(search).not.toHaveFocus();
+  expect(screen.queryByRole('dialog', { name: /paleta de comandos/i })).not.toBeInTheDocument();
 });
 
 test('switches between courses and job listings', async () => {
@@ -931,4 +935,70 @@ test('job form requires requirements and posts them for pending moderation', asy
     descricao: 'Atendimento.',
     requisitos: 'Ensino médio.',
   });
+});
+
+test('members see ordered active worship media, can download ZIP, and have no admin shortcuts', async () => {
+  const member = { ...authenticatedUser, role: 'Membro' };
+  const orderedMedia = [
+    { id: 'media-1', titulo: 'Aviso Jovens', descricao: 'Encontro de jovens', imageUrl: 'https://cdn.example.com/aviso.png', mimeType: 'image/png', ordem: 1, ativo: true, createdAt: '2026-12-01T00:00:00.000Z' },
+    { id: 'media-2', titulo: 'Conferência Família', descricao: '', imageUrl: 'https://cdn.example.com/familia.jpg', mimeType: 'image/jpeg', ordem: 2, ativo: true, createdAt: '2026-12-02T00:00:00.000Z' },
+  ];
+  mockAuthenticatedFetch((url) => {
+    const path = new URL(url).pathname;
+    if (path === '/midia') return Promise.resolve(jsonResponse(orderedMedia));
+    if (path === '/midia/pacote-zip') {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name === 'content-type' ? 'application/zip' : null },
+        blob: async () => new Blob(['zip']),
+      });
+    }
+    return Promise.reject(new Error(`Unexpected request: ${path}`));
+  }, member);
+  URL.createObjectURL = jest.fn(() => 'blob:media-package');
+  URL.revokeObjectURL = jest.fn();
+  const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+  await renderApp();
+  expect(screen.queryByRole('link', { name: /^membros$/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /^financeiro$/i })).not.toBeInTheDocument();
+  fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+  expect(screen.queryByRole('button', { name: /membros/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /financeiro/i })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /mídia dos cultos/i }));
+
+  expect(await screen.findByRole('heading', { name: /mídia dos cultos/i })).toBeInTheDocument();
+  const gallery = screen.getByRole('region', { name: /artes dos cultos/i });
+  const cardTitles = within(gallery).getAllByRole('article').map((item) => item.querySelector('strong').textContent);
+  expect(cardTitles).toEqual(['Aviso Jovens', 'Conferência Família']);
+  expect(screen.getByText('2')).toBeInTheDocument();
+  expect(screen.getByText('artes ativas no pacote')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /adicionar arte|editar|pausar|excluir/i })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /baixar pacote do culto/i }));
+  expect(await screen.findByText(/pacote do culto baixado com sucesso/i)).toBeInTheDocument();
+  expect(clickSpy).toHaveBeenCalled();
+  clickSpy.mockRestore();
+});
+
+test('admins can add worship media using a multipart HTTPS URL form', async () => {
+  const media = { id: 'media-new', titulo: 'Culto de domingo', descricao: '', imageUrl: 'https://cdn.example.com/culto.png', mimeType: 'image/png', ordem: 0, ativo: true, createdAt: '2026-12-08T00:00:00.000Z' };
+  mockAuthenticatedFetch((url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === '/midia' && !options.method) return Promise.resolve(jsonResponse([]));
+    if (path === '/midia' && options.method === 'POST') return Promise.resolve(jsonResponse(media, 201));
+    return Promise.reject(new Error(`Unexpected request: ${path}`));
+  });
+
+  await renderApp();
+  fireEvent.click(screen.getByRole('link', { name: /mídia dos cultos/i }));
+  fireEvent.click(await screen.findByRole('button', { name: /adicionar arte/i }));
+  fireEvent.change(screen.getByLabelText(/título/i), { target: { value: 'Culto de domingo' } });
+  fireEvent.change(screen.getByLabelText(/url https/i), { target: { value: 'https://cdn.example.com/culto.png' } });
+  fireEvent.submit(screen.getByLabelText(/título/i).closest('form'));
+  expect(await screen.findByText('Arte adicionada.')).toBeInTheDocument();
+  const request = global.fetch.mock.calls.find(([url, options]) => new URL(url).pathname === '/midia' && options.method === 'POST');
+  expect(request[1].body).toBeInstanceOf(FormData);
+  expect(request[1].headers['Content-Type']).toBeUndefined();
+  expect(within(screen.getByRole('region', { name: /artes dos cultos/i })).getByText('Culto de domingo')).toBeInTheDocument();
 });

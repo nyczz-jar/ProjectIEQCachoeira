@@ -18,6 +18,12 @@ import {
   getAdminUsers,
   getEvents,
   getFinanceSummary,
+  getCultoMedia,
+  createCultoMedia,
+  updateCultoMedia,
+  reorderCultoMedia,
+  deleteCultoMedia,
+  downloadCultoMediaPackage,
   getJobs,
   getMembers,
   getScales,
@@ -63,6 +69,7 @@ const navigation = [
   { label: 'Triagem Social', href: '/triagem', icon: 'heart' },
   { label: 'Empregabilidade', href: '/empregabilidade', icon: 'briefcase' },
   { label: 'Financeiro', href: '/financeiro', icon: 'wallet', adminOnly: true },
+  { label: 'Mídia dos Cultos', href: '/midia', icon: 'file' },
   { label: 'Usuários & Líderes', href: '/usuarios-permissoes', icon: 'userPlus', adminOnly: true },
 ];
 
@@ -77,6 +84,7 @@ const routeTitles = {
   '/triagem-social': 'Triagem Social',
   '/empregabilidade': 'Empregabilidade e Cursos',
   '/financeiro': 'Financeiro',
+  '/midia': 'Mídia dos Cultos',
   '/usuarios-permissoes': 'Usuários & Permissões',
   '/login': 'Entrar',
   '/cadastro': 'Cadastrar-se',
@@ -113,6 +121,7 @@ function Icon({ name, size = 18, strokeWidth = 1.8 }) {
     filter: <><path d="M4 7h16M7 12h10M10 17h4" /><circle cx="8" cy="7" r="1.5" fill="currentColor" /><circle cx="16" cy="12" r="1.5" fill="currentColor" /></>,
     graduation: <><path d="m2 10 10-5 10 5-10 5z" /><path d="M6 12v5c3.5 3 8.5 3 12 0v-5M22 10v6" /></>,
     file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M8 13h8M8 17h8" /></>,
+    image: <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m21 15-5-5L5 21" /></>,
     close: <><path d="m18 6-12 12M6 6l12 12" /></>,
     send: <><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>,
     sparkles: <><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3ZM19 14l1.2 2.8L23 18l-2.8 1.2L19 22l-1.2-2.8L15 18l2.8-1.2L19 14Z" /></>,
@@ -392,21 +401,6 @@ function MembersPage({ setModal }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('Todos');
   const [page, setPage] = useState(1);
-  const searchRef = useRef(null);
-  useEffect(() => {
-    function handleShortcut(event) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-        event.preventDefault();
-        searchRef.current?.focus();
-      }
-      if (event.key === 'Escape') {
-        searchRef.current?.blur();
-      }
-    }
-    document.addEventListener('keydown', handleShortcut);
-    return () => document.removeEventListener('keydown', handleShortcut);
-  }, []);
   useEffect(() => {
     let active = true;
     getMembers().then((data) => { if (active) setMembers(normaliseList(data)); })
@@ -455,7 +449,7 @@ function MembersPage({ setModal }) {
       <ConnectionNotice error={error} onDismiss={() => setError('')} />
       <SectionHeading eyebrow="NOSSA COMUNIDADE" title="Membros da Comunidade" description="Acompanhe e cuide de cada pessoa que faz parte da nossa família." action={<button className="button button-primary" type="button" onClick={() => setModal({ type: 'member', title: 'Novo membro', onSave: saveMember })}><Icon name="plus" size={17} /> Novo membro</button>} />
       <section className="panel members-panel">
-        <div className="members-toolbar"><div className="filter-tabs" role="tablist" aria-label="Filtrar membros">{tabs.map(([label, count]) => <button key={label} type="button" role="tab" aria-selected={filter === label} className={`filter-tab${filter === label ? ' selected' : ''}`} onClick={() => { setFilter(label); setPage(1); }}>{label}<span>{count}</span></button>)}</div><label className="search-field"><Icon name="search" size={17} /><input ref={searchRef} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Buscar membro..." aria-label="Buscar membro por nome ou email" aria-keyshortcuts="Meta+K Control+K" /><kbd>{navigator.platform.toLowerCase().includes('mac') ? '⌘ K' : 'Ctrl K'}</kbd></label></div>
+        <div className="members-toolbar"><div className="filter-tabs" role="tablist" aria-label="Filtrar membros">{tabs.map(([label, count]) => <button key={label} type="button" role="tab" aria-selected={filter === label} className={`filter-tab${filter === label ? ' selected' : ''}`} onClick={() => { setFilter(label); setPage(1); }}>{label}<span>{count}</span></button>)}</div><label className="search-field"><Icon name="search" size={17} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Buscar membro..." aria-label="Buscar membro por nome ou email" /></label></div>
         {loading && <LoadingState />}
         <div className="table-scroll"><table className="members-table"><thead><tr><th><span className="checkbox" aria-hidden="true" />Nome</th><th>Email</th><th>Telefone</th><th>Status</th><th>Acesso</th><th><span className="sr-only">Ações</span></th></tr></thead><tbody>
           {visibleMembers.map((member, index) => {
@@ -470,6 +464,24 @@ function MembersPage({ setModal }) {
       </section>
       <div className="members-note"><Icon name="users" size={16} /><span>Uma comunidade forte começa com relacionamentos próximos e cuidado genuíno.</span><span className="members-note-end">IEQ Cachoeira</span></div>
     </>
+  );
+}
+
+function CommandPalette({ user, onNavigate, onClose }) {
+  const [query, setQuery] = useState('');
+  const choices = navigation
+    .filter((item) => (!item.adminOnly || user?.role === 'ADMIN')
+      && `${item.label} ${item.href}`.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <div className="command-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="command-palette" role="dialog" aria-modal="true" aria-label="Paleta de comandos">
+        <label className="command-search"><Icon name="search" size={18} /><input autoFocus aria-label="Buscar página" placeholder="Buscar página..." value={query} onChange={(event) => setQuery(event.target.value)} /><kbd>ESC</kbd></label>
+        <div className="command-results">
+          {choices.map((item) => <button type="button" className="command-result" key={item.href} onClick={(event) => { onNavigate(event, item.href); onClose(); }}><Icon name={item.icon} size={17} /><span>{item.label}</span><kbd>{item.href}</kbd></button>)}
+          {!choices.length && <p className="command-empty">Nenhuma página encontrada.</p>}
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -911,6 +923,218 @@ function ScalesPage({ setModal, onNavigate, user }) {
   }
   const sampleScales = remoteLoaded ? scales : [];
   return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="SERVIR COM ALEGRIA" title="Escalas de Voluntários" description="Organize equipes e acompanhe quem está servindo em cada encontro." action={isAdmin ? <button className="button button-primary" type="button" onClick={() => setModal({ type: 'scale', title: 'Nova escala', members: membersLoaded ? members.filter((member) => (member.status || 'Ativo').toLowerCase() === 'ativo') : [], onSave: saveScale })}><Icon name="plus" size={17} /> Nova escala</button> : null} /><div className="metrics-grid scales-metrics">{isAdmin && <article className="metric-card"><div className="metric-top"><span className="metric-icon metric-lilac"><Icon name="users" size={18} /></span><span className="metric-trend">ESTE MÊS</span></div><span className="metric-label">Voluntários ativos</span><strong className="metric-value">{members.filter((member) => (member.status || 'Ativo').toLowerCase() === 'ativo').length}</strong><span className="metric-change">Membros disponíveis</span></article>}<article className="metric-card"><div className="metric-top"><span className="metric-icon metric-green"><Icon name="check" size={18} /></span><span className="metric-trend">{sampleScales.length ? 'ATIVAS' : '0'}</span></div><span className="metric-label">Escalas cadastradas</span><strong className="metric-value">{sampleScales.length}</strong><span className="metric-change">Equipes confirmadas</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-blue"><Icon name="calendar" size={18} /></span></div><span className="metric-label">Próximo compromisso</span><strong className="metric-value metric-date-value">{sampleScales.length ? '12' : '—'} <small>OUT</small></strong><span className="metric-change">Confira o calendário</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-orange"><Icon name="heart" size={18} /></span></div><span className="metric-label">Ministérios ativos</span><strong className="metric-value">{new Set(scales.map((scale) => scale.ministry || scale.name)).size || '04'}</strong><span className="metric-change">Equipes em serviço</span></article></div><section className="panel scales-panel"><div className="panel-heading"><div><span className="eyebrow">EQUIPE EM SERVIÇO</span><h2>Próximas escalas</h2></div><button className="button button-secondary" type="button" onClick={() => onNavigate(null, '/eventos')}><Icon name="calendar" size={15} /> Ver calendário</button></div>{loading && <LoadingState />}{sampleScales.length ? <div className="scale-list">{sampleScales.map((scale, index) => { const key = scale.id || index; const expanded = expandedId === key; return <article className={`scale-row${expanded ? ' scale-expanded' : ''}`} key={key}><span className={`scale-icon scale-${scale.color || 'mint'}`}><Icon name="users" size={18} /></span><div><strong>{scale.name || scale.ministry || scale.title || 'Equipe voluntária'}</strong><span>{scale.event || scale.date || 'Culto da comunidade · 18h'}</span>{expanded && <span className="scale-detail">Voluntários: {scale.volunteer || scale.people || scale.volunteers?.map((person) => person.name || person).join(', ') || 'A confirmar'}</span>}</div><span className="scale-people">{scale.people || `${scale.volunteers?.length || 1} voluntário(s)`}</span><StatusBadge>{scale.status || 'Completa'}</StatusBadge><button className="icon-button" type="button" aria-label={`${expanded ? 'Recolher' : 'Ver'} escala ${scale.name || scale.ministry || ''}`} aria-expanded={expanded} onClick={() => setExpandedId(expanded ? null : key)}><Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={16} /></button></article>; })}</div> : <EmptyState title="Nenhuma escala planejada" />}</section></>;
+}
+
+function CultoMediaPage({ user }) {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [editingId, setEditingId] = useState(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [titulo, setTitulo] = useState('');
+  const [descricao, setDescricao] = useState('');
+  const [dataExpiracao, setDataExpiracao] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [file, setFile] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [editingImageUrl, setEditingImageUrl] = useState('');
+  const isAdmin = user?.role === 'ADMIN';
+
+  useEffect(() => {
+    let active = true;
+    getCultoMedia()
+      .then((result) => { if (active) setItems(normaliseList(result)); })
+      .catch((cause) => { if (active) setError(cause.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!file) {
+      setPreviewUrl('');
+      return undefined;
+    }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  const activeItems = items.filter((item) => item.ativo && (!item.dataExpiracao || new Date(item.dataExpiracao) >= new Date()));
+
+  function resetForm() {
+    setEditingId(null);
+    setFormOpen(false);
+    setTitulo('');
+    setDescricao('');
+    setDataExpiracao('');
+    setImageUrl('');
+    setFile(null);
+    setEditingImageUrl('');
+  }
+
+  function editItem(item) {
+    setEditingId(item.id);
+    setTitulo(item.titulo);
+    setDescricao(item.descricao || '');
+    setDataExpiracao(item.dataExpiracao ? new Date(item.dataExpiracao).toISOString().slice(0, 10) : '');
+    setImageUrl('');
+    setEditingImageUrl(item.imageUrl);
+    setFile(null);
+    setFormOpen(true);
+    setError('');
+    setMessage('');
+  }
+
+  async function saveMedia(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setMessage('');
+    const payload = new FormData();
+    payload.append('titulo', titulo.trim());
+    payload.append('descricao', descricao.trim());
+    payload.append('dataExpiracao', dataExpiracao);
+    if (file) payload.append('file', file);
+    else if (!editingId || imageUrl.trim()) payload.append('imageUrl', imageUrl.trim());
+    try {
+      const saved = editingId
+        ? await updateCultoMedia(editingId, payload)
+        : await createCultoMedia(payload);
+      setItems((current) => {
+        const updated = editingId
+          ? current.map((item) => item.id === saved.id ? saved : item)
+          : [...current, saved];
+        return updated.sort((first, second) => first.ordem - second.ordem || new Date(first.createdAt) - new Date(second.createdAt));
+      });
+      setMessage(editingId ? 'Arte atualizada.' : 'Arte adicionada.');
+      resetForm();
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function moveItem(index, direction) {
+    const next = [...items];
+    const target = index + direction;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    try {
+      setError('');
+      const updated = await reorderCultoMedia(next.map((item) => item.id));
+      setItems(normaliseList(updated));
+    } catch (cause) {
+      setError(cause.message);
+    }
+  }
+
+  async function toggleActive(item) {
+    try {
+      setError('');
+      const updated = await updateCultoMedia(item.id, { ativo: !item.ativo });
+      setItems((current) => current.map((record) => record.id === item.id ? updated : record));
+    } catch (cause) {
+      setError(cause.message);
+    }
+  }
+
+  async function removeItem(item) {
+    if (!window.confirm(`Deseja excluir a arte "${item.titulo}"?`)) return;
+    try {
+      setError('');
+      await deleteCultoMedia(item.id);
+      setItems((current) => current.filter((record) => record.id !== item.id));
+      if (editingId === item.id) resetForm();
+      setMessage('Arte excluída.');
+    } catch (cause) {
+      setError(cause.message);
+    }
+  }
+
+  async function downloadPackage() {
+    setDownloading(true);
+    setError('');
+    setMessage('');
+    try {
+      const blob = await downloadCultoMediaPackage();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `culto-ieq-${new Date().toISOString().slice(0, 10)}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage('Pacote do culto baixado com sucesso.');
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  return (
+    <>
+      <ConnectionNotice error={error} onDismiss={() => setError('')} />
+      <SectionHeading
+        eyebrow="COMUNICAÇÃO E PROJEÇÃO"
+        title="Mídia dos Cultos"
+        description="Artes e avisos organizados na ordem de exibição do culto."
+        action={<button className="button button-primary media-download-button" type="button" disabled={downloading || activeItems.length === 0} onClick={downloadPackage}>{downloading ? <><span className="spinner spinner-light" /> Preparando pacote...</> : 'Baixar Pacote do Culto (.zip)'}</button>}
+      />
+      <div className="media-summary"><strong>{activeItems.length}</strong><span>arte{activeItems.length === 1 ? '' : 's'} ativa{activeItems.length === 1 ? '' : 's'} no pacote</span></div>
+      {message && <p className="media-feedback" role="status">{message}</p>}
+      {isAdmin && <div className="media-admin-actions"><button className="button button-secondary" type="button" onClick={() => { setEditingId(null); setTitulo(''); setDescricao(''); setDataExpiracao(''); setImageUrl(''); setFile(null); setEditingImageUrl(''); setFormOpen((open) => !open); }}>{formOpen && !editingId ? 'Cancelar' : 'Adicionar arte'}</button></div>}
+      {isAdmin && formOpen && (
+        <form className="panel media-form" onSubmit={saveMedia}>
+          <div className="panel-heading"><div><span className="eyebrow">GERENCIAR ARTES</span><h2>{editingId ? 'Editar arte' : 'Nova arte'}</h2></div></div>
+          <label className="form-label" htmlFor="media-title">Título</label>
+          <input id="media-title" className="modal-input" value={titulo} maxLength={160} required onChange={(event) => setTitulo(event.target.value)} />
+          <label className="form-label" htmlFor="media-description">Descrição (opcional)</label>
+          <textarea id="media-description" className="modal-input media-description-input" value={descricao} maxLength={1000} onChange={(event) => setDescricao(event.target.value)} />
+          <label className="form-label" htmlFor="media-upload">Imagem (JPEG, PNG ou WebP, até 10 MB)</label>
+          <input id="media-upload" className="modal-input media-file-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { setFile(event.target.files?.[0] || null); if (event.target.files?.[0]) setImageUrl(''); }} />
+          <label className="form-label" htmlFor="media-image-url">ou URL HTTPS da imagem</label>
+          <input id="media-image-url" className="modal-input" type="url" inputMode="url" placeholder="https://..." value={imageUrl} onChange={(event) => { setImageUrl(event.target.value); setFile(null); }} />
+          <label className="form-label" htmlFor="media-expiration">Data de expiração (opcional)</label>
+          <input id="media-expiration" className="modal-input" type="date" value={dataExpiracao} onChange={(event) => setDataExpiracao(event.target.value)} />
+          {(previewUrl || (editingId && (imageUrl || editingImageUrl))) && <img className="media-form-preview" src={previewUrl || imageUrl || editingImageUrl} alt="Prévia da arte" />}
+          {error && <p className="media-feedback media-error" role="alert">{error}</p>}
+          <div className="media-form-actions"><button className="button button-secondary" type="button" onClick={resetForm}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Salvando...' : editingId ? 'Salvar alterações' : 'Adicionar arte'}</button></div>
+        </form>
+      )}
+      {loading && <LoadingState label="Carregando artes..." />}
+      {!loading && items.length === 0 && <EmptyState title="Nenhuma arte cadastrada" description="As artes ativas para projeção aparecerão aqui." />}
+      {!loading && items.length > 0 && (
+        <section className="media-grid" aria-label="Artes dos cultos">
+          {items.map((item, index) => {
+            const active = item.ativo && (!item.dataExpiracao || new Date(item.dataExpiracao) >= new Date());
+            return (
+              <article className={`panel media-card${active ? '' : ' media-card-inactive'}`} key={item.id}>
+                <img className="media-card-image" src={item.imageUrl} alt={item.titulo} loading="lazy" />
+                <div className="media-card-content">
+                  <div className="media-card-title"><strong>{item.titulo}</strong><span className={`media-status${active ? '' : ' media-status-paused'}`}>{active ? 'Ativa' : item.ativo ? 'Expirada' : 'Pausada'}</span></div>
+                  {item.descricao && <p>{item.descricao}</p>}
+                  {item.dataExpiracao && <small>Expira em {new Date(item.dataExpiracao).toLocaleDateString('pt-BR')}</small>}
+                  {isAdmin && <div className="media-card-actions">
+                    <button className="button button-secondary" type="button" aria-label={`Mover ${item.titulo} para cima`} disabled={index === 0} onClick={() => moveItem(index, -1)}>↑</button>
+                    <button className="button button-secondary" type="button" aria-label={`Mover ${item.titulo} para baixo`} disabled={index === items.length - 1} onClick={() => moveItem(index, 1)}>↓</button>
+                    <button className="button button-secondary" type="button" onClick={() => editItem(item)}>Editar</button>
+                    <button className="button button-secondary" type="button" onClick={() => toggleActive(item)}>{item.ativo ? 'Pausar' : 'Ativar'}</button>
+                    <button className="button button-danger" type="button" onClick={() => removeItem(item)}>Excluir</button>
+                  </div>}
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
+    </>
+  );
 }
 
 function FinancePage({ setModal, user }) {
@@ -1536,6 +1760,7 @@ function LoginPage({ onAuthenticated, notice = '', emailVerification }) {
 function App() {
   const [path, setPath] = useState(getPath);
   const [modal, setModal] = useState(null);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authNotice, setAuthNotice] = useState('');
@@ -1633,6 +1858,18 @@ function App() {
     return () => window.removeEventListener('popstate', updatePath);
   }, []);
   useEffect(() => {
+    function handleCommandShortcut(event) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (!user || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+        event.preventDefault();
+        setCommandOpen(true);
+      }
+      if (event.key === 'Escape') setCommandOpen(false);
+    }
+    document.addEventListener('keydown', handleCommandShortcut);
+    return () => document.removeEventListener('keydown', handleCommandShortcut);
+  }, [user]);
+  useEffect(() => {
     if (!authLoading && user?.role !== 'ADMIN' && adminOnlyPaths.includes(path)) {
       window.history.replaceState({}, '', '/');
       setPath('/');
@@ -1684,6 +1921,7 @@ function App() {
   else if (path === '/eventos') pageContent = <EventsPage setModal={setModal} user={user} />;
   else if (path === '/escalas') pageContent = <ScalesPage setModal={setModal} onNavigate={navigate} user={user} />;
   else if (path === '/financeiro' && user?.role === 'ADMIN') pageContent = <FinancePage setModal={setModal} user={user} />;
+  else if (path === '/midia') pageContent = <CultoMediaPage user={user} />;
   else if (path === '/usuarios-permissoes' && user?.role === 'ADMIN') {
     pageContent = <AdminUsersPage user={user} onCurrentUserUpdate={handleCurrentUserUpdate} />;
   } else pageContent = <DashboardPage setModal={setModal} user={user} />;
@@ -1699,6 +1937,7 @@ function App() {
         </div>
       </main>
       <CreateModal modal={modal} onClose={() => setModal(null)} />
+      {commandOpen && <CommandPalette user={user} onNavigate={navigate} onClose={() => setCommandOpen(false)} />}
     </div>
   );
 }
