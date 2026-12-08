@@ -391,7 +391,7 @@ test('notification setting persists by user and removes notification badges', as
   expect(window.localStorage.getItem('ieq-settings-user@example.com')).not.toBeNull();
 });
 
-test('member cannot see the admin section or financial write controls', async () => {
+test('member cannot access member or finance pages from the menu or a direct URL', async () => {
   window.history.replaceState({}, '', '/financeiro');
   mockAuthenticatedFetch(() => Promise.reject(new Error('API indisponível')), {
     ...authenticatedUser,
@@ -399,17 +399,56 @@ test('member cannot see the admin section or financial write controls', async ()
   });
 
   await renderApp();
+  await waitFor(() => expect(window.location.pathname).toBe('/'));
+  expect(screen.queryByRole('link', { name: /membros/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /financeiro/i })).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: /usuários & líderes/i })).not.toBeInTheDocument();
   expect(screen.getAllByText('Membro').length).toBeGreaterThan(0);
-  expect(screen.getByRole('heading', { name: /^financeiro$/i })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /nova movimentação/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: /^financeiro$/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: /membros da comunidade/i })).not.toBeInTheDocument();
+  expect(screen.queryByText('Membros ativos')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /novo membro/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /ver todas as atividades/i })).not.toBeInTheDocument();
+
+  expect(global.fetch.mock.calls.some(([url]) => ['/finance/summary', '/members'].includes(new URL(url).pathname))).toBe(false);
 
   act(() => {
-    window.history.replaceState({}, '', '/usuarios-permissoes');
+    window.history.replaceState({}, '', '/membros');
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
   await waitFor(() => expect(window.location.pathname).toBe('/'));
-  expect(screen.queryByRole('heading', { name: /usuários & permissões/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: /membros da comunidade/i })).not.toBeInTheDocument();
+
+  act(() => {
+    window.history.replaceState({}, '', '/financeiro');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await waitFor(() => expect(window.location.pathname).toBe('/'));
+  expect(screen.queryByRole('heading', { name: /^financeiro$/i })).not.toBeInTheDocument();
+  expect(global.fetch.mock.calls.some(([url]) => new URL(url).pathname === '/finance/summary')).toBe(false);
+});
+
+test('members continue to see their volunteer scales without requesting member records', async () => {
+  const memberUser = { ...authenticatedUser, role: 'Membro' };
+  const scale = {
+    id: 'scale-1',
+    ministry: 'Recepção',
+    date: '2026-12-13T18:00:00.000Z',
+    volunteer: 'Ana Lima',
+  };
+  mockAuthenticatedFetch((url) => {
+    if (new URL(url).pathname === '/scales') return Promise.resolve(jsonResponse({ data: [scale] }));
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  }, memberUser);
+
+  await renderApp();
+  fireEvent.click(screen.getByRole('link', { name: /escalas/i }));
+  expect(await screen.findByText('Recepção')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /ver escala recepção/i }));
+  expect(await screen.findByText(/voluntários: ana lima/i)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /nova escala/i })).not.toBeInTheDocument();
+  expect(screen.queryByText('Voluntários ativos')).not.toBeInTheDocument();
+  expect(global.fetch.mock.calls.some(([url]) => new URL(url).pathname === '/members')).toBe(false);
 });
 
 test('register form enforces confirmation and submits new accounts to the API', async () => {

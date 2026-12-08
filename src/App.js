@@ -57,15 +57,16 @@ export const TRIAGE_STATUSES = ['Pendente', 'Em Atendimento', 'Aguardando retorn
 
 const navigation = [
   { label: 'Dashboard', href: '/', icon: 'grid' },
-  { label: 'Membros', href: '/membros', icon: 'users' },
+  { label: 'Membros', href: '/membros', icon: 'users', adminOnly: true },
   { label: 'Eventos', href: '/eventos', icon: 'calendar' },
   { label: 'Escalas', href: '/escalas', icon: 'clipboard' },
   { label: 'Triagem Social', href: '/triagem', icon: 'heart' },
   { label: 'Empregabilidade', href: '/empregabilidade', icon: 'briefcase' },
-  { label: 'Financeiro', href: '/financeiro', icon: 'wallet' },
+  { label: 'Financeiro', href: '/financeiro', icon: 'wallet', adminOnly: true },
   { label: 'Usuários & Líderes', href: '/usuarios-permissoes', icon: 'userPlus', adminOnly: true },
 ];
 
+const adminOnlyPaths = ['/membros', '/financeiro', '/usuarios-permissoes'];
 
 const routeTitles = {
   '/': 'Dashboard',
@@ -329,7 +330,7 @@ function DashboardPage({ setModal, user }) {
     { icon: 'calendar', label: 'Eventos este mês', value: summary?.eventosMes, change: 'Eventos agendados neste mês', color: 'blue' },
     { icon: 'heart', label: 'Triagens pendentes', value: summary?.triagensPendentes, change: 'Aguardando atendimento', color: 'orange' },
     { icon: 'clipboard', label: 'Voluntários escalados', value: summary?.voluntariosEscalados, change: 'Com escala futura registrada', color: 'lilac' },
-  ];
+  ].filter((metric) => user?.role === 'ADMIN' || metric.label !== 'Membros ativos');
   const welcomeDate = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' }).format(new Date()).toLocaleUpperCase('pt-BR');
 
   return (
@@ -342,7 +343,7 @@ function DashboardPage({ setModal, user }) {
           <p>Que bom ter você por aqui. Veja o que está acontecendo na sua comunidade.</p>
         </div>
         <div className="welcome-art" aria-hidden="true"><span className="art-halo" /><span className="art-cross">✝</span><span className="art-leaf leaf-one">⌁</span><span className="art-leaf leaf-two">⌁</span><span className="art-sparkle">✦</span></div>
-        <button className="button button-light welcome-button" type="button" onClick={() => setModal({ type: 'member', title: 'Novo membro' })}><Icon name="plus" size={16} /> Novo membro</button>
+        {user?.role === 'ADMIN' && <button className="button button-light welcome-button" type="button" onClick={() => setModal({ type: 'member', title: 'Novo membro' })}><Icon name="plus" size={16} /> Novo membro</button>}
       </section>
 
       <div className="metrics-grid">
@@ -375,7 +376,7 @@ function DashboardPage({ setModal, user }) {
           <div className="panel-heading"><div><span className="eyebrow">ACONTECE NA IEQ</span><h2>Atividades recentes</h2></div><button className="icon-button" type="button" aria-label="Mais atividades" onClick={() => setModal({ type: 'activityList', title: 'Atividades recentes', activities })}><Icon name="more" size={18} /></button></div>
           {loading && <LoadingState label="Carregando atividades..." />}
           {activities.length ? <div className="activity-list">{activities.slice(0, 4).map((activity, index) => <article className="activity-row" key={activity.id || index}><span className={`activity-icon activity-${activity.color || ['mint', 'rose', 'lilac', 'amber'][index % 4]}`}><Icon name={activity.icon || ['userPlus', 'heart', 'briefcase', 'calendar'][index % 4]} size={16} /></span><div className="activity-info"><strong>{activity.title || activity.description || 'Atualização da comunidade'}</strong><span>{activity.detail || activity.name || activity.subtitle || ''}</span></div><time>{activity.time || activity.createdAt || ['há 24 min', 'há 1 hora', 'há 3 horas', 'ontem'][index]}</time></article>)}</div> : <EmptyState title="Nenhuma atividade recente" />}
-          <a className="activity-footer" href="/membros">Ver todas as atividades <Icon name="arrowRight" size={14} /></a>
+          {user?.role === 'ADMIN' && <a className="activity-footer" href="/membros">Ver todas as atividades <Icon name="arrowRight" size={14} /></a>}
         </section>
       </div>
 
@@ -863,7 +864,8 @@ function EventsPage({ setModal, user }) {
   </>;
 }
 
-function ScalesPage({ setModal, onNavigate }) {
+function ScalesPage({ setModal, onNavigate, user }) {
+  const isAdmin = user?.role === 'ADMIN';
   const [scales, setScales] = useState([]);
   const [members, setMembers] = useState([]);
   const [membersLoaded, setMembersLoaded] = useState(false);
@@ -873,22 +875,24 @@ function ScalesPage({ setModal, onNavigate }) {
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    Promise.allSettled([getScales(), getMembers()]).then(([scaleResult, memberResult]) => {
+    const requests = [getScales()];
+    if (isAdmin) requests.push(getMembers());
+    Promise.allSettled(requests).then(([scaleResult, memberResult]) => {
       if (!active) return;
       const failures = [];
       if (scaleResult.status === 'fulfilled') {
         setScales(normaliseList(scaleResult.value));
         setRemoteLoaded(true);
       } else failures.push(scaleResult.reason.message);
-      if (memberResult.status === 'fulfilled') {
+      if (memberResult?.status === 'fulfilled') {
         setMembers(normaliseList(memberResult.value));
         setMembersLoaded(true);
       }
-      else failures.push(memberResult.reason.message);
+      else if (memberResult?.status === 'rejected') failures.push(memberResult.reason.message);
       if (failures.length) setError(failures.join(' '));
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [isAdmin]);
   async function saveScale(values) {
     if (!membersLoaded) throw new Error('Reconecte à API para confirmar o status do voluntário.');
     const volunteer = members.find((member) => String(member.id) === String(values.volunteer));
@@ -906,7 +910,7 @@ function ScalesPage({ setModal, onNavigate }) {
     setRemoteLoaded(true);
   }
   const sampleScales = remoteLoaded ? scales : [];
-  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="SERVIR COM ALEGRIA" title="Escalas de Voluntários" description="Organize equipes e acompanhe quem está servindo em cada encontro." action={<button className="button button-primary" type="button" onClick={() => setModal({ type: 'scale', title: 'Nova escala', members: membersLoaded ? members.filter((member) => (member.status || 'Ativo').toLowerCase() === 'ativo') : [], onSave: saveScale })}><Icon name="plus" size={17} /> Nova escala</button>} /><div className="metrics-grid scales-metrics"><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-lilac"><Icon name="users" size={18} /></span><span className="metric-trend">ESTE MÊS</span></div><span className="metric-label">Voluntários ativos</span><strong className="metric-value">{members.filter((member) => (member.status || 'Ativo').toLowerCase() === 'ativo').length}</strong><span className="metric-change">Membros disponíveis</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-green"><Icon name="check" size={18} /></span><span className="metric-trend">{sampleScales.length ? 'ATIVAS' : '0'}</span></div><span className="metric-label">Escalas cadastradas</span><strong className="metric-value">{sampleScales.length}</strong><span className="metric-change">Equipes confirmadas</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-blue"><Icon name="calendar" size={18} /></span></div><span className="metric-label">Próximo compromisso</span><strong className="metric-value metric-date-value">{sampleScales.length ? '12' : '—'} <small>OUT</small></strong><span className="metric-change">Confira o calendário</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-orange"><Icon name="heart" size={18} /></span></div><span className="metric-label">Ministérios ativos</span><strong className="metric-value">{new Set(scales.map((scale) => scale.ministry || scale.name)).size || '04'}</strong><span className="metric-change">Equipes em serviço</span></article></div><section className="panel scales-panel"><div className="panel-heading"><div><span className="eyebrow">EQUIPE EM SERVIÇO</span><h2>Próximas escalas</h2></div><button className="button button-secondary" type="button" onClick={() => onNavigate(null, '/eventos')}><Icon name="calendar" size={15} /> Ver calendário</button></div>{loading && <LoadingState />}{sampleScales.length ? <div className="scale-list">{sampleScales.map((scale, index) => { const key = scale.id || index; const expanded = expandedId === key; return <article className={`scale-row${expanded ? ' scale-expanded' : ''}`} key={key}><span className={`scale-icon scale-${scale.color || 'mint'}`}><Icon name="users" size={18} /></span><div><strong>{scale.name || scale.ministry || scale.title || 'Equipe voluntária'}</strong><span>{scale.event || scale.date || 'Culto da comunidade · 18h'}</span>{expanded && <span className="scale-detail">Voluntários: {scale.volunteer || scale.people || scale.volunteers?.map((person) => person.name || person).join(', ') || 'A confirmar'}</span>}</div><span className="scale-people">{scale.people || `${scale.volunteers?.length || 1} voluntário(s)`}</span><StatusBadge>{scale.status || 'Completa'}</StatusBadge><button className="icon-button" type="button" aria-label={`${expanded ? 'Recolher' : 'Ver'} escala ${scale.name || scale.ministry || ''}`} aria-expanded={expanded} onClick={() => setExpandedId(expanded ? null : key)}><Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={16} /></button></article>; })}</div> : <EmptyState title="Nenhuma escala planejada" />}</section></>;
+  return <><ConnectionNotice error={error} onDismiss={() => setError('')} /><SectionHeading eyebrow="SERVIR COM ALEGRIA" title="Escalas de Voluntários" description="Organize equipes e acompanhe quem está servindo em cada encontro." action={isAdmin ? <button className="button button-primary" type="button" onClick={() => setModal({ type: 'scale', title: 'Nova escala', members: membersLoaded ? members.filter((member) => (member.status || 'Ativo').toLowerCase() === 'ativo') : [], onSave: saveScale })}><Icon name="plus" size={17} /> Nova escala</button> : null} /><div className="metrics-grid scales-metrics">{isAdmin && <article className="metric-card"><div className="metric-top"><span className="metric-icon metric-lilac"><Icon name="users" size={18} /></span><span className="metric-trend">ESTE MÊS</span></div><span className="metric-label">Voluntários ativos</span><strong className="metric-value">{members.filter((member) => (member.status || 'Ativo').toLowerCase() === 'ativo').length}</strong><span className="metric-change">Membros disponíveis</span></article>}<article className="metric-card"><div className="metric-top"><span className="metric-icon metric-green"><Icon name="check" size={18} /></span><span className="metric-trend">{sampleScales.length ? 'ATIVAS' : '0'}</span></div><span className="metric-label">Escalas cadastradas</span><strong className="metric-value">{sampleScales.length}</strong><span className="metric-change">Equipes confirmadas</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-blue"><Icon name="calendar" size={18} /></span></div><span className="metric-label">Próximo compromisso</span><strong className="metric-value metric-date-value">{sampleScales.length ? '12' : '—'} <small>OUT</small></strong><span className="metric-change">Confira o calendário</span></article><article className="metric-card"><div className="metric-top"><span className="metric-icon metric-orange"><Icon name="heart" size={18} /></span></div><span className="metric-label">Ministérios ativos</span><strong className="metric-value">{new Set(scales.map((scale) => scale.ministry || scale.name)).size || '04'}</strong><span className="metric-change">Equipes em serviço</span></article></div><section className="panel scales-panel"><div className="panel-heading"><div><span className="eyebrow">EQUIPE EM SERVIÇO</span><h2>Próximas escalas</h2></div><button className="button button-secondary" type="button" onClick={() => onNavigate(null, '/eventos')}><Icon name="calendar" size={15} /> Ver calendário</button></div>{loading && <LoadingState />}{sampleScales.length ? <div className="scale-list">{sampleScales.map((scale, index) => { const key = scale.id || index; const expanded = expandedId === key; return <article className={`scale-row${expanded ? ' scale-expanded' : ''}`} key={key}><span className={`scale-icon scale-${scale.color || 'mint'}`}><Icon name="users" size={18} /></span><div><strong>{scale.name || scale.ministry || scale.title || 'Equipe voluntária'}</strong><span>{scale.event || scale.date || 'Culto da comunidade · 18h'}</span>{expanded && <span className="scale-detail">Voluntários: {scale.volunteer || scale.people || scale.volunteers?.map((person) => person.name || person).join(', ') || 'A confirmar'}</span>}</div><span className="scale-people">{scale.people || `${scale.volunteers?.length || 1} voluntário(s)`}</span><StatusBadge>{scale.status || 'Completa'}</StatusBadge><button className="icon-button" type="button" aria-label={`${expanded ? 'Recolher' : 'Ver'} escala ${scale.name || scale.ministry || ''}`} aria-expanded={expanded} onClick={() => setExpandedId(expanded ? null : key)}><Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={16} /></button></article>; })}</div> : <EmptyState title="Nenhuma escala planejada" />}</section></>;
 }
 
 function FinancePage({ setModal, user }) {
@@ -1629,7 +1633,7 @@ function App() {
     return () => window.removeEventListener('popstate', updatePath);
   }, []);
   useEffect(() => {
-    if (!authLoading && user?.role !== 'ADMIN' && path === '/usuarios-permissoes') {
+    if (!authLoading && user?.role !== 'ADMIN' && adminOnlyPaths.includes(path)) {
       window.history.replaceState({}, '', '/');
       setPath('/');
     }
@@ -1669,16 +1673,17 @@ function App() {
   if (!user || path === '/login' || path === '/cadastro') {
     return <main className="auth-shell"><LoginPage onAuthenticated={handleAuthenticated} notice={authNotice} emailVerification={emailVerification} /></main>;
   }
-  const title = routeTitles[path] || routeTitles['/'];
-  const activePath = path === '/triagem-social' ? '/triagem' : path;
+  const isAdminOnlyPath = user?.role !== 'ADMIN' && adminOnlyPaths.includes(path);
+  const title = isAdminOnlyPath ? routeTitles['/'] : routeTitles[path] || routeTitles['/'];
+  const activePath = isAdminOnlyPath ? '/' : path === '/triagem-social' ? '/triagem' : path;
   let pageContent;
-  if (path === '/') pageContent = <DashboardPage setModal={setModal} user={user} />;
-  else if (path === '/membros') pageContent = <MembersPage setModal={setModal} />;
+  if (path === '/' || isAdminOnlyPath) pageContent = <DashboardPage setModal={setModal} user={user} />;
+  else if (path === '/membros' && user?.role === 'ADMIN') pageContent = <MembersPage setModal={setModal} />;
   else if (path === '/triagem' || path === '/triagem-social') pageContent = <TriagePage setModal={setModal} />;
   else if (path === '/empregabilidade') pageContent = <EmploymentPage setModal={setModal} user={user} />;
   else if (path === '/eventos') pageContent = <EventsPage setModal={setModal} user={user} />;
-  else if (path === '/escalas') pageContent = <ScalesPage setModal={setModal} onNavigate={navigate} />;
-  else if (path === '/financeiro') pageContent = <FinancePage setModal={setModal} user={user} />;
+  else if (path === '/escalas') pageContent = <ScalesPage setModal={setModal} onNavigate={navigate} user={user} />;
+  else if (path === '/financeiro' && user?.role === 'ADMIN') pageContent = <FinancePage setModal={setModal} user={user} />;
   else if (path === '/usuarios-permissoes' && user?.role === 'ADMIN') {
     pageContent = <AdminUsersPage user={user} onCurrentUserUpdate={handleCurrentUserUpdate} />;
   } else pageContent = <DashboardPage setModal={setModal} user={user} />;
